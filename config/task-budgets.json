@@ -1,0 +1,6 @@
+{
+  "mode": "advisory",
+  "maxWallSecondsPerTask": 600,
+  "maxTotalTokensPerTask": 32000,
+  "maxRetriesPerTask": 1
+}
