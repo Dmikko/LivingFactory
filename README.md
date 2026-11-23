@@ -1,6 +1,6 @@
 # Living Factory
 
-A local software-factory simulator set on four floating islands. Explore the world, inspect the agents, and follow a task through planning, implementation, tests, and release approval.
+A local software factory with Demo and Live execution across four floating islands. Explore the world, inspect the agents, and follow a task through planning, implementation, tests, and release approval.
 
 ![Factory overview](docs/screenshots/desktop.png)
 
@@ -34,8 +34,20 @@ Open **http://127.0.0.1:5173/**. The API health check is available at **http://1
 
 Install a browser with `npx playwright install chromium` before running E2E. On Windows the suite can use an installed Chrome. The suite starts an isolated factory on ports 5193 and 4393. Screenshots and failure traces go to `test-results/`. The [mobile screenshot](docs/screenshots/mobile.png) shows the narrow layout.
 
-## Runtime boundaries
+## Live coding
 
-This milestone uses a deterministic demo adapter. State resets on process restart, with up to 80 retained tasks and 256 retained events. Older task histories may be partial. No model is invoked and no token usage or model cost is reported. The checked-in [task budgets](config/task-budgets.json) are proposed live-run limits. Runtime enforcement currently covers the demo store, input validation and a single retry in the deterministic test scenario.
+Click **Demo mode** in the header to switch views, or select **Live · Codex** when creating a task. Enter the coding scope and an optional repository-relative Node test file. Review the base commit, scope, verification command and token threshold in the inspector. **Approve start** authorizes that exact attempt. Creating the task or requesting a retry leaves it pending.
 
-See [the specification](SPEC.md), [architecture](ARCHITECTURE.md) and [architecture decisions](docs/decisions/0001-local-demo.md). The production build produces frontend assets. Hosting the API and serving those assets together is a separate deployment step.
+The server uses the pinned official Codex App Server with your existing local Codex login. If sign-in is required, run `npx --no-install codex login` from the repository on the machine hosting the Hub. Windows uses the native MXC sandbox. To use an already provisioned elevated sandbox, set `FACTORY_WINDOWS_SANDBOX=elevated` and restart. See the [official Windows sandbox guide](https://developers.openai.com/codex/windows/) for the compatibility probe and provisioning instructions.
+
+One Live attempt can run at a time. The runner branches from the reviewed commit into `.cache/worktrees/<run-id>`. Published activity includes observed tool lifecycles, exit codes, thread and turn IDs, changed paths and the independent Node test result. **Cancel run** stops the attempt. Review retained changes with `git -C "<worktree>" status --short` and open the files from the inspector’s worktree path. Integration with the main branch is a separate human decision.
+
+## Persistence and limits
+
+The local server stores both modes in `.cache/factory.sqlite`. Stop the server before copying the database. Restarting restores tasks, attempts, approval decisions, agent states and event history. An interrupted run requires a fresh approval. Run worktrees are retained for inspection.
+
+The default deadline is ten minutes with one manually approved retry. Reported token usage triggers interruption after the threshold is reached. Provider reporting can lag execution and include cached input. This threshold supplies a stop signal rather than a hard billable cap. The inspector shows the threshold for the individual attempt. Defaults are in [task budgets](config/task-budgets.json).
+
+The recent SSE window contains 256 events. Earlier history remains accessible through the inspector and the paginated task history endpoint. Automated tests use isolated state and fixtures. To review a previously completed live coding run without invoking the model again, set `FACTORY_REVIEW_TASK` to its task ID and run `npm run test:live:review` against the running Hub. Set `FACTORY_REVIEW_URL` if it uses a different port. See the [milestone acceptance record](docs/live-acceptance.md).
+
+See [the specification](SPEC.md), [architecture](ARCHITECTURE.md) and [the execution decision](docs/decisions/0002-local-execution.md).

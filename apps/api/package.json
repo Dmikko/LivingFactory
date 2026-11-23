@@ -5,6 +5,7 @@
   "type": "module",
   "dependencies": {
     "@factory/contracts": "*",
+    "@openai/codex": "0.171.0",
     "fastify": "5.12.8",
     "zod": "4.6.7"
   }

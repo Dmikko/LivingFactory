@@ -1,0 +1,333 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { z } from "zod";
+import { eventSchema, islands, liveInput } from "@factory/contracts";
+import type {
+  AgentStatus,
+  CodexAppServerAdapter,
+  EventInput,
+  Execution,
+  FactoryState,
+  RunStatus,
+  Task,
+} from "@factory/contracts";
+import { Ledger } from "./ledger.ts";
+import { LocalCodex } from "./codex.ts";
+import { baseCommit, changedFiles, checkout, worktreeFor } from "./worktree.ts";
+import { RingStore } from "./factory.ts";
+
+const budget = z.object({
+  maxWallSecondsPerTask: z.number().positive().max(3600),
+  maxTotalTokensPerTask: z.number().int().positive(),
+  maxRetriesPerTask: z.number().int().min(0).max(3),
+});
+export const limits = budget.parse(
+  JSON.parse(
+    readFileSync(
+      new URL("../../../config/task-budgets.json", import.meta.url),
+      "utf8",
+    ),
+  ),
+);
+const transient = (s: RunStatus) =>
+  ["starting", "running", "verifying"].includes(s);
+export class Conflict extends Error {}
+export class LiveFactory {
+  state: FactoryState;
+  store = new RingStore();
+  listeners = new Set<() => void>();
+  private ledger: Ledger;
+  private policy: typeof limits;
+  private repo: string;
+  private adapter: CodexAppServerAdapter;
+  private active?: {
+    id: string;
+    controller: AbortController;
+    done: Promise<void>;
+  };
+  constructor(
+    ledger: Ledger,
+    repo: string,
+    adapter: CodexAppServerAdapter = new LocalCodex(),
+    policy = limits,
+  ) {
+    this.ledger = ledger;
+    this.repo = repo;
+    this.adapter = adapter;
+    this.policy = budget.parse(policy);
+    this.state = ledger.load("live") ?? {
+      mode: "live",
+      paused: false,
+      runId: randomUUID(),
+      sequence: 0,
+      tasks: [],
+      agents: islands.map((i) => ({ id: i.id, status: "idle", taskId: null })),
+      events: [],
+    };
+    this.state.events.forEach((e) => this.store.append(e));
+    for (const t of this.state.tasks) {
+      const run = this.current(t);
+      if (transient(run.status))
+        this.finish(
+          t,
+          "interrupted",
+          "Backend restarted during execution. Inspect the worktree before requesting another attempt.",
+        );
+    }
+  }
+  private current(t: Task) {
+    return t.execution!.runs.at(-1)!;
+  }
+  private task(id: string) {
+    const t = this.state.tasks.find((t) => t.id === id);
+    if (!t) throw new Conflict("Live task does not exist.");
+    return t;
+  }
+  private notify() {
+    this.state.events = this.store.after(0);
+    this.ledger.save(this.state);
+    for (const f of this.listeners) f();
+  }
+  private append(t: Task, input: EventInput) {
+    const event = eventSchema.parse({
+      ...input,
+      version: 1,
+      id: randomUUID(),
+      taskId: t.id,
+      runId: this.current(t).id,
+      timestamp: new Date().toISOString(),
+      sequence: this.state.sequence + 1,
+    });
+    this.store.append(event);
+    this.state.sequence = event.sequence;
+  }
+  emit(id: string, input: EventInput) {
+    const t = this.task(id);
+    this.append(t, input);
+    this.notify();
+  }
+  private activity(t: Task, detail: string) {
+    this.append(t, {
+      type: "run.activity",
+      payload: { agentId: t.island, detail },
+    });
+  }
+  private station(t: Task, id: Task["island"], status: AgentStatus) {
+    for (const a of this.state.agents)
+      if (a.taskId === t.id && a.id !== id) {
+        a.status = "idle";
+        a.taskId = null;
+      }
+    const a = this.state.agents.find((a) => a.id === id)!;
+    a.taskId = t.id;
+    a.status = status;
+    t.island = id;
+    this.append(t, {
+      type: "agent.status_changed",
+      payload: { agentId: id, status },
+    });
+  }
+  async create(input: z.infer<typeof liveInput>) {
+    const data = liveInput.parse(input),
+      base = await baseCommit(this.repo);
+    const run: Execution = {
+      id: randomUUID(),
+      status: "pending",
+      tokenLimit: data.tokenLimit ?? this.policy.maxTotalTokensPerTask,
+      base,
+      requested: new Date().toISOString(),
+      files: [],
+    };
+    const t: Task = {
+      id: "LIVE-" + randomUUID(),
+      title: data.title,
+      created: run.requested,
+      status: "blocked",
+      progress: 0,
+      island: "development",
+      retried: false,
+      execution: {
+        retryLimit: this.policy.maxRetriesPerTask,
+        instructions: data.instructions,
+        testFile: data.testFile,
+        runs: [run],
+      },
+    };
+    this.state.tasks.push(t);
+    this.append(t, { type: "task.created", payload: { title: t.title } });
+    this.append(t, {
+      type: "approval.required",
+      payload: {
+        agentId: t.island,
+        reason: "Review the scope and approve local Codex execution.",
+      },
+    });
+    this.notify();
+    return t;
+  }
+  retry(id: string, tokenLimit = this.policy.maxTotalTokensPerTask) {
+    const t = this.task(id),
+      runs = t.execution!.runs,
+      previous = this.current(t);
+    if (
+      !["failed", "timed_out", "interrupted"].includes(previous.status) ||
+      runs.length > this.policy.maxRetriesPerTask
+    )
+      throw new Conflict("No further retry is available.");
+    runs.push({
+      id: randomUUID(),
+      status: "pending",
+      tokenLimit,
+      base: previous.base,
+      requested: new Date().toISOString(),
+      files: [],
+    });
+    t.status = "blocked";
+    t.island = "development";
+    t.progress = 0;
+    t.retried = true;
+    this.append(t, {
+      type: "approval.required",
+      payload: {
+        agentId: t.island,
+        reason: "Approve a new worktree and attempt.",
+      },
+    });
+    this.notify();
+  }
+  approve(id: string, runId: string) {
+    const t = this.task(id),
+      run = this.current(t);
+    if (this.active || run.status !== "pending" || run.id !== runId)
+      throw new Conflict(
+        "This run is no longer pending or another live run is active.",
+      );
+    Object.assign(run, worktreeFor(this.repo, run.id), {
+      status: "starting",
+      decision: "approved",
+      decided: new Date().toISOString(),
+    });
+    t.status = "queued";
+    this.activity(t, "Start approved · preparing isolated worktree");
+    this.notify();
+    const controller = new AbortController();
+    const done = this.execute(t, controller).finally(() => {
+      this.active = undefined;
+    });
+    this.active = { id, controller, done };
+  }
+  cancel(id: string) {
+    const t = this.task(id),
+      run = this.current(t);
+    if (run.status === "pending") {
+      run.decision = "cancelled";
+      run.decided = new Date().toISOString();
+      this.finish(t, "cancelled", "Start request cancelled.");
+      return;
+    }
+    if (this.active?.id !== id || !transient(run.status))
+      throw new Conflict("This run is no longer active.");
+    this.active.controller.abort("cancelled");
+  }
+  async close() {
+    this.active?.controller.abort("interrupted");
+    await this.active?.done;
+  }
+  private finish(t: Task, status: RunStatus, message?: string) {
+    const run = this.current(t);
+    run.status = status;
+    run.ended = new Date().toISOString();
+    run.error = message;
+    if (status === "completed") {
+      t.status = "completed";
+      t.progress = 100;
+      this.station(t, t.island, "completed");
+      this.append(t, {
+        type: "task.completed",
+        payload: { agentId: t.island },
+      });
+    } else {
+      t.status = status === "cancelled" ? "cancelled" : "failed";
+      if (this.state.agents.some((a) => a.taskId === t.id))
+        this.station(t, t.island, "idle");
+      this.activity(t, message ?? status);
+    }
+    this.notify();
+  }
+  private async execute(t: Task, ctl: AbortController) {
+    const run = this.current(t),
+      signal = ctl.signal;
+    const timer = setTimeout(
+      () => ctl.abort("timed_out"),
+      this.policy.maxWallSecondsPerTask * 1000,
+    );
+    let outcome: RunStatus = "completed",
+      message: string | undefined;
+    try {
+      await checkout(this.repo, run.id, run.base, signal);
+      this.emit(t.id, {
+        type: "run.activity",
+        payload: { agentId: t.island, detail: "Isolated Git worktree ready" },
+      });
+      await this.adapter.run(t, run.worktree!, this, signal, (fields) => {
+        signal.throwIfAborted();
+        Object.assign(run, fields);
+        if (fields.status === "running") {
+          t.status = "working";
+          t.progress = 25;
+          this.station(t, "development", "working");
+          this.append(t, {
+            type: "task.started",
+            payload: { agentId: "development" },
+          });
+        }
+        if (fields.status === "verifying") {
+          t.status = "reviewing";
+          t.progress = 75;
+          this.station(t, "quality", "reviewing");
+        }
+        this.notify();
+        if (
+          (fields.totalTokens ?? 0) >
+          (run.tokenLimit ?? this.policy.maxTotalTokensPerTask)
+        )
+          ctl.abort("budget");
+      });
+      signal.throwIfAborted();
+    } catch (error) {
+      outcome = "failed";
+      message =
+        error instanceof Error &&
+        !("cmd" in error) &&
+        !(error instanceof z.ZodError)
+          ? error.message.slice(0, 350)
+          : "Local execution setup failed. Check Git, sandbox policy and Codex configuration.";
+    } finally {
+      clearTimeout(timer);
+      try {
+        if (run.worktree && existsSync(run.worktree))
+          run.files = await changedFiles(run.worktree, run.base);
+      } catch {
+        if (outcome === "completed") outcome = "failed";
+        message = (message ?? "") + " Unable to collect worktree changes.";
+      }
+      if (signal.aborted) {
+        const reason = signal.reason;
+        if (reason === "budget") {
+          outcome = "failed";
+          message = "Observed token usage exceeded the run limit.";
+        } else if (reason === "timed_out") {
+          outcome = "timed_out";
+          message = "Wall-clock deadline reached.";
+        } else if (reason === "interrupted") {
+          outcome = "interrupted";
+          message = "Backend stopped during execution.";
+        } else {
+          outcome = "cancelled";
+          message = "Run cancelled by the user.";
+        }
+      }
+      this.finish(t, outcome, message);
+    }
+  }
+}

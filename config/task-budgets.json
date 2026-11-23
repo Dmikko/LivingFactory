@@ -1,5 +1,6 @@
 {
-  "mode": "advisory",
+  "mode": "live-run",
+  "tokenEnforcement": "interrupt-after-reported-usage",
   "maxWallSecondsPerTask": 600,
   "maxTotalTokensPerTask": 32000,
   "maxRetriesPerTask": 1

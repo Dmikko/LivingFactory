@@ -1070,3 +1070,33 @@ input {
     font-size: 13px;
   }
 }
+
+.execution dl {
+  display: grid;
+  grid-template-columns: minmax(80px, 0.42fr) 1fr;
+  gap: 7px 12px;
+  font-size: 13px;
+}
+.execution dt {
+  color: var(--muted);
+}
+.execution dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.execution .btn {
+  margin: 10px 6px 0 0;
+}
+textarea {
+  font: inherit;
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 10px;
+}
+.status.failed,
+.status.cancelled {
+  color: #894b3d;
+  background: #f7eae4;
+}

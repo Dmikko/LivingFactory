@@ -112,6 +112,14 @@ export class Factory {
     this.state.events = this.store.after(0);
     for (const listener of this.listeners) listener();
   }
+  restore(snapshot: FactoryState) {
+    Object.assign(this.state, snapshot);
+    for (const event of snapshot.events) this.store.append(event);
+    this.counter = Math.max(
+      0,
+      ...snapshot.tasks.map((task) => Number(task.id.slice(3))),
+    );
+  }
   create(title: string): Task {
     const input = taskInput.parse({ title });
     if (this.state.tasks.length >= 80) {

@@ -41,6 +41,9 @@ export default function World({ state, select, online }: Props) {
           () => ({
             paused: latest.current.state.paused || !latest.current.online,
             statuses: latest.current.state.agents.map((a) => a.status),
+            visible: latest.current.state.agents.map(
+              (a) => latest.current.state.mode === "demo" || Boolean(a.taskId),
+            ),
           }),
           (i, agent) => latest.current.select(islands[i].id, agent),
           () => setFallback(true),
@@ -149,12 +152,19 @@ export default function World({ state, select, online }: Props) {
           <i className={"led " + (!online || state.paused ? "amber" : "")} />
           {!online
             ? "Reconnecting"
-            : state.paused
-              ? "Simulation paused"
-              : "Simulation running"}
+            : state.mode === "live"
+              ? state.agents.some(
+                  (a) => a.status === "working" || a.status === "reviewing",
+                )
+                ? "Codex active"
+                : "Live workspace"
+              : state.paused
+                ? "Simulation paused"
+                : "Simulation running"}
         </span>
         <span>
-          4 islands <b>·</b> 4 agents
+          4 islands <b>·</b>{" "}
+          {state.mode === "live" ? "1 Codex runner" : "4 agents"}
         </span>
       </div>
     </section>

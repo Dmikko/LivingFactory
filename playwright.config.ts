@@ -22,7 +22,12 @@ export default defineConfig({
   },
   webServer: {
     command: "node scripts/dev.mjs",
-    env: { PORT: "5193", API_PORT: "4393", DEMO_TICK_MS: "1000" },
+    env: {
+      FACTORY_DB: ":memory:",
+      PORT: "5193",
+      API_PORT: "4393",
+      DEMO_TICK_MS: "1000",
+    },
     url: "http://127.0.0.1:5193/api/health",
     reuseExistingServer: false,
   },

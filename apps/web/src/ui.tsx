@@ -1,4 +1,5 @@
 import {
+  Activity as ActivityIcon,
   Compass,
   Factory as FactoryIcon,
   Telescope,
@@ -37,6 +38,7 @@ export function IslandIcon({
   );
 }
 export const eventIcon = {
+  "run.activity": ActivityIcon,
   "task.created": ListPlus,
   "task.started": Play,
   "task.completed": Check,
@@ -50,10 +52,14 @@ export const eventIcon = {
 };
 export function eventText(e: FactoryEvent) {
   switch (e.type) {
+    case "run.activity":
+      return e.payload.detail;
     case "task.created":
       return "Task created";
     case "task.started":
-      return "Planning started";
+      return e.payload.agentId === "planning"
+        ? "Planning started"
+        : "Execution started";
     case "agent.assigned":
       return "Agent assigned";
     case "agent.status_changed":

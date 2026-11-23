@@ -16,7 +16,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:live:review": "playwright test -c playwright.review.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

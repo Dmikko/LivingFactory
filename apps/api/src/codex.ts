@@ -1,0 +1,480 @@
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { resolve, dirname, join } from "node:path";
+import { createRequire } from "node:module";
+import { z } from "zod";
+import type {
+  CodexAppServerAdapter,
+  EventSink,
+  Execution,
+  Task,
+} from "@factory/contracts";
+
+const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
+const object = z.record(z.string(), z.unknown());
+const envelope = z.object({
+  id: z.union([z.number(), z.string()]).optional(),
+  method: z.string().optional(),
+  params: object.optional(),
+  result: z.unknown().optional(),
+  error: z.unknown().optional(),
+});
+const tool = z.object({
+  type: z.string(),
+  status: z.string().optional(),
+  exitCode: z.number().int().nullish(),
+});
+const names: Record<string, string> = {
+  commandExecution: "Shell command",
+  fileChange: "File edit",
+  agentMessage: "Agent message",
+  plan: "Plan",
+  contextCompaction: "Context compaction",
+  codeMode: "Code tool",
+  dynamicToolCall: "Tool call",
+  mcpToolCall: "MCP tool",
+};
+type Update = Parameters<CodexAppServerAdapter["run"]>[4];
+
+function executable() {
+  if (process.env.FACTORY_CODEX_BIN) return process.env.FACTORY_CODEX_BIN;
+  const require = createRequire(import.meta.url),
+    platform = process.platform,
+    arch = process.arch;
+  const triple = {
+    win32: "pc-windows-msvc",
+    linux: "unknown-linux-musl",
+    darwin: "apple-darwin",
+  }[platform as "win32" | "linux" | "darwin"];
+  const pkg = require.resolve(
+    "@openai/codex-" + platform + "-" + arch + "/package.json",
+  );
+  return join(
+    dirname(pkg),
+    "vendor",
+    (arch === "arm64" ? "aarch64" : "x86_64") + "-" + triple,
+    "bin",
+    platform === "win32" ? "codex.exe" : "codex",
+  );
+}
+// Only project structured metadata. Raw stdout, reasoning, account data and credentials
+// stay outside the Hub event stream, including on protocol failures.
+export class LocalCodex implements CodexAppServerAdapter {
+  readonly mode = "live" as const;
+  async run(
+    task: Task,
+    cwd: string,
+    sink: EventSink,
+    signal: AbortSignal,
+    update: Update,
+  ) {
+    signal.throwIfAborted();
+    const options = [
+      "app-server",
+      "--listen",
+      "stdio://",
+      "-c",
+      'web_search="disabled"',
+      "-c",
+      'shell_environment_policy.inherit="core"',
+      "-c",
+      "features.apps=false",
+      "-c",
+      "features.plugins=false",
+      "-c",
+      "features.hooks=false",
+      "-c",
+      "features.multi_agent=false",
+      "-c",
+      "features.multi_agent_v2=false",
+      "-c",
+      "features.code_mode=false",
+      "-c",
+      "features.browser_use=false",
+      "-c",
+      "features.computer_use=false",
+      "-c",
+      "features.code_mode_host=true",
+      "-c",
+      "mcp_servers.node_repl.enabled=false",
+      "-c",
+      'model_reasoning_effort="low"',
+    ];
+    if (process.platform === "win32")
+      options.push(
+        "-c",
+        process.env.FACTORY_WINDOWS_SANDBOX === "elevated"
+          ? 'windows.sandbox="elevated"'
+          : 'windows.sandbox="mxc"',
+      );
+    const child = spawn(executable(), options, {
+      cwd,
+      stdio: "pipe",
+      windowsHide: true,
+    });
+    const lines = createInterface({ input: child.stdout });
+    const pending = new Map<
+      number,
+      {
+        resolve: (v: unknown) => void;
+        reject: (e: Error) => void;
+        method: string;
+      }
+    >();
+    const finished = Promise.withResolvers<void>();
+    // Failure may arrive during initialize, before the turn completion is awaited.
+    void finished.promise.catch(() => {});
+    let closed = false,
+      threadId = "",
+      turnId = "",
+      next = 0;
+    const write = (v: unknown) => {
+      if (!child.stdin.destroyed) child.stdin.write(JSON.stringify(v) + "\n");
+    };
+    const fail = (error: Error) => {
+      closed = true;
+      for (const call of pending.values()) call.reject(error);
+      pending.clear();
+      finished.reject(error);
+    };
+    const abort = () => {
+      if (threadId && turnId)
+        write({
+          id: ++next,
+          method: "turn/interrupt",
+          params: { threadId, turnId },
+        });
+      fail(new Error("Execution stopped."));
+      child.stdin.end();
+      child.kill();
+    };
+    child.on("error", () =>
+      fail(
+        new Error(
+          "Cannot launch Codex. Install the Codex CLI or set FACTORY_CODEX_BIN to its native executable.",
+        ),
+      ),
+    );
+    child.stdin.on("error", () =>
+      fail(new Error("Codex closed its input stream.")),
+    );
+    child.stderr.resume();
+    child.on("exit", (code) =>
+      fail(
+        new Error(
+          "Codex App Server exited (code " +
+            String(code) +
+            "). Check the local Codex installation and configuration.",
+        ),
+      ),
+    );
+    signal.addEventListener("abort", abort, { once: true });
+    const activity = (detail: string) =>
+      sink.emit(task.id, {
+        type: "run.activity",
+        payload: { agentId: "development", detail },
+      });
+    const rpc = async <T>(
+      method: string,
+      params: unknown,
+      schema: z.ZodType<T>,
+    ) => {
+      if (closed) throw new Error("Codex connection closed.");
+      const id = ++next,
+        waiter = Promise.withResolvers<unknown>();
+      pending.set(id, { ...waiter, method });
+      write({ id, method, params });
+      return schema.parse(await waiter.promise);
+    };
+    lines.on("line", (line) => {
+      if (closed) return;
+      try {
+        const msg = envelope.parse(JSON.parse(line));
+        if (msg.id !== undefined) {
+          if (msg.method) {
+            write({
+              id: msg.id,
+              error: {
+                code: -32601,
+                message: "External permission requests are disabled.",
+              },
+            });
+            return;
+          }
+          const call = pending.get(Number(msg.id));
+          if (!call) return;
+          pending.delete(Number(msg.id));
+          if (msg.error)
+            call.reject(
+              new Error(
+                "Codex rejected " +
+                  call.method +
+                  " (" +
+                  String(
+                    z.object({ code: z.number() }).safeParse(msg.error).data
+                      ?.code ?? "RPC error",
+                  ) +
+                  ").",
+              ),
+            );
+          else call.resolve(msg.result);
+          return;
+        }
+        const p = msg.params;
+        if (!p || !threadId || p.threadId !== threadId) return;
+        if (turnId && p.turnId && p.turnId !== turnId) return;
+        if (msg.method === "turn/completed") {
+          const turn = z
+            .object({
+              id: identifier,
+              status: z.string(),
+              error: z.object({ codexErrorInfo: z.unknown() }).nullish(),
+            })
+            .parse(p.turn);
+          if (turnId && turn.id !== turnId) return;
+          if (turn.status === "completed") finished.resolve();
+          else {
+            const code = turn.error?.codexErrorInfo;
+            const kind =
+              typeof code === "string"
+                ? code
+                : code && typeof code === "object"
+                  ? Object.keys(code)[0]
+                  : "";
+            finished.reject(
+              new Error(
+                "Codex turn " +
+                  turn.status +
+                  (typeof kind === "string" && /^[a-zA-Z]{1,48}$/.test(kind)
+                    ? " (" + kind + ")"
+                    : "") +
+                  ".",
+              ),
+            );
+          }
+        } else if (
+          msg.method === "item/started" ||
+          msg.method === "item/completed"
+        ) {
+          const item = tool.parse(p.item),
+            name = names[item.type];
+          if (name)
+            activity(
+              name +
+                " " +
+                (msg.method === "item/started"
+                  ? "started"
+                  : item.status === "failed"
+                    ? "failed"
+                    : "finished") +
+                (typeof item.exitCode === "number"
+                  ? " · exit " + item.exitCode
+                  : ""),
+            );
+        } else if (msg.method === "thread/tokenUsage/updated") {
+          const usage = z
+            .object({
+              total: z.object({ totalTokens: z.number().int().nonnegative() }),
+            })
+            .parse(p.tokenUsage);
+          update({ totalTokens: usage.total.totalTokens });
+        } else if (msg.method === "error" && p.willRetry === true)
+          activity("Codex transport reported a retry");
+      } catch {
+        fail(
+          new Error(
+            "Unexpected Codex protocol response. Check the installed App Server version.",
+          ),
+        );
+        child.kill();
+      }
+    });
+    try {
+      await rpc(
+        "initialize",
+        {
+          clientInfo: {
+            name: "living_factory",
+            title: "Living Factory",
+            version: "0.2.0",
+          },
+          capabilities: { experimentalApi: false },
+        },
+        object,
+      );
+      write({ method: "initialized" });
+      const account = await rpc(
+        "account/read",
+        { refreshToken: false },
+        z.object({
+          account: z.unknown().nullable(),
+          requiresOpenaiAuth: z.boolean(),
+        }),
+      );
+      if (!account.account && account.requiresOpenaiAuth)
+        throw new Error(
+          "Sign in locally with codex login, then request a new attempt.",
+        );
+      const cfg = await rpc(
+        "config/read",
+        { cwd, includeLayers: false },
+        z.object({ config: object }),
+      );
+      const config: Record<string, unknown> = {
+        web_search: "disabled",
+        "sandbox_workspace_write.network_access": false,
+      };
+      for (const group of ["plugins", "mcp_servers"]) {
+        const entries = object.safeParse(cfg.config[group]);
+        if (entries.success)
+          for (const name of Object.keys(entries.data))
+            config[group + "." + name + ".enabled"] = false;
+      }
+      const policy = {
+        type: "workspaceWrite",
+        writableRoots: [cwd],
+        networkAccess: false,
+        excludeTmpdirEnvVar: true,
+        excludeSlashTmp: true,
+      };
+      const probe = await rpc(
+        "command/exec",
+        {
+          cwd,
+          sandboxPolicy: policy,
+          command: [process.execPath, "--version"],
+          timeoutMs: 10000,
+        },
+        z.object({ exitCode: z.number() }),
+      );
+      if (probe.exitCode !== 0)
+        throw new Error(
+          "The Codex workspace sandbox cannot launch Node. Check the Windows MXC compatibility probe or provision the elevated sandbox.",
+        );
+      const thread = await rpc(
+        "thread/start",
+        {
+          cwd,
+          approvalPolicy: "never",
+          sandbox: "workspace-write",
+          config,
+          developerInstructions:
+            "Implement the approved local task in this worktree. Use only local file and command tools. Do not merge, deploy, commit, install dependencies or access remote services.",
+        },
+        z.object({
+          thread: z.object({ id: identifier }),
+          cwd: z.string(),
+          approvalPolicy: z.literal("never"),
+          sandbox: z.object({
+            type: z.literal("workspaceWrite"),
+            networkAccess: z.literal(false),
+            writableRoots: z.array(z.string()),
+          }),
+        }),
+      );
+      if (
+        resolve(thread.cwd) !== resolve(cwd) ||
+        thread.sandbox.writableRoots.some(
+          (root) => resolve(root) !== resolve(cwd),
+        )
+      )
+        throw new Error("Codex returned a different workspace boundary.");
+      threadId = thread.thread.id;
+      update({ threadId });
+      const inventory = await rpc(
+        "mcpServerStatus/list",
+        { threadId, limit: 100 },
+        z.object({
+          nextCursor: z.string().nullable(),
+          data: z.array(
+            z.object({ runtimeStatus: z.string().nullable(), tools: object }),
+          ),
+        }),
+      );
+      if (
+        inventory.nextCursor ||
+        inventory.data.some(
+          (server) =>
+            server.runtimeStatus !== "disabled" ||
+            Object.keys(server.tools).length,
+        )
+      )
+        throw new Error(
+          "The execution thread has external MCP servers enabled. Disable their registration for this runner before starting a turn.",
+        );
+      const turn = await rpc(
+        "turn/start",
+        {
+          threadId,
+          cwd,
+          approvalPolicy: "never",
+          sandboxPolicy: policy,
+          input: [
+            {
+              type: "text",
+              text: task.title + "\n\n" + task.execution!.instructions,
+            },
+          ],
+        },
+        z.object({ turn: z.object({ id: identifier }) }),
+      );
+      turnId = turn.turn.id;
+      update({ turnId, status: "running" });
+      activity("Codex turn started");
+      await finished.promise;
+      signal.throwIfAborted();
+      if (task.execution?.testFile) {
+        update({ status: "verifying" });
+        sink.emit(task.id, {
+          type: "test.started",
+          payload: { agentId: "quality" },
+        });
+        const file = task.execution.testFile;
+        const result = await rpc(
+          "command/exec",
+          {
+            cwd,
+            sandboxPolicy: policy,
+            command: [process.execPath, "--test", "--test-reporter=tap", file],
+            timeoutMs: 60000,
+            outputBytesCap: 32768,
+          },
+          z.object({ exitCode: z.number().int(), stdout: z.string() }),
+        );
+        const count = (field: string) =>
+          Number(
+            result.stdout.match(
+              new RegExp("^# " + field + " (\\d+)\\s*$", "m"),
+            )?.[1] ?? 0,
+          );
+        const verification: Execution["verification"] = {
+          file,
+          exitCode: result.exitCode,
+          tests: count("tests"),
+          passed: count("pass"),
+        };
+        update({ verification });
+        if (result.exitCode !== 0 || verification.passed === 0) {
+          sink.emit(task.id, {
+            type: "test.failed",
+            payload: {
+              agentId: "quality",
+              reason:
+                "Sandboxed Node verification failed or recorded zero passes.",
+            },
+          });
+          throw new Error("Node verification failed. Review the test result.");
+        }
+        sink.emit(task.id, {
+          type: "test.passed",
+          payload: { agentId: "quality" },
+        });
+      }
+    } finally {
+      signal.removeEventListener("abort", abort);
+      lines.close();
+      child.stdin.end();
+      child.kill();
+    }
+  }
+}

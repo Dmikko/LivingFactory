@@ -59,6 +59,7 @@ export const taskInput = z
   .object({ title: z.string().trim().min(1).max(96) })
   .strict();
 const variants = {
+  "run.activity": agent.extend({ detail: z.string().min(1).max(600) }),
   "task.created": taskInput,
   "task.started": agent,
   "agent.assigned": agent,
@@ -81,6 +82,7 @@ function variant<K extends EventType>(type: K) {
   return base.extend({ type: z.literal(type), payload: variants[type] });
 }
 export const eventSchema = z.discriminatedUnion("type", [
+  variant("run.activity"),
   variant("task.created"),
   variant("task.started"),
   variant("agent.assigned"),
@@ -92,11 +94,61 @@ export const eventSchema = z.discriminatedUnion("type", [
   variant("task.completed"),
   variant("task.blocked"),
 ]);
+export type RunStatus =
+  | "pending"
+  | "starting"
+  | "running"
+  | "verifying"
+  | "completed"
+  | "cancelled"
+  | "failed"
+  | "interrupted"
+  | "timed_out";
+export interface Execution {
+  id: string;
+  tokenLimit?: number;
+  status: RunStatus;
+  requested: string;
+  decided?: string;
+  decision?: "approved" | "cancelled";
+  ended?: string;
+  base: string;
+  branch?: string;
+  worktree?: string;
+  threadId?: string;
+  turnId?: string;
+  files: string[];
+  error?: string;
+  totalTokens?: number;
+  verification?: {
+    file: string;
+    exitCode: number;
+    tests: number;
+    passed: number;
+  };
+}
+export const liveInput = taskInput
+  .extend({
+    tokenLimit: z.number().int().min(1).max(128000).optional(),
+    instructions: z.string().trim().min(1).max(2500),
+    testFile: z
+      .string()
+      .max(180)
+      .regex(/^(?:[A-Za-z0-9_-]+\/)*[\w-]+\.test\.[cm]?js$/)
+      .optional(),
+  })
+  .strict();
 export interface Task {
+  execution?: {
+    retryLimit?: number;
+    instructions: string;
+    testFile?: string;
+    runs: Execution[];
+  };
   id: string;
   title: string;
   island: IslandId;
-  status: AgentStatus | "queued";
+  status: AgentStatus | "queued" | "failed" | "cancelled";
   progress: number;
   retried: boolean;
   created: string;
@@ -107,7 +159,7 @@ export interface Agent {
   taskId: string | null;
 }
 export interface FactoryState {
-  mode: "demo";
+  mode: "demo" | "live";
   paused: boolean;
   runId: string;
   sequence: number;
@@ -125,14 +177,19 @@ export interface DemoAgentAdapter {
 export interface CodexAppServerAdapter {
   readonly mode: "live";
   run(
-    task: Pick<Task, "id" | "title">,
+    task: Task,
+    worktree: string,
     sink: EventSink,
     signal: AbortSignal,
-  ): Promise<{
-    threadId: string;
-    turnId: string;
-    usage?: { inputTokens: number; outputTokens: number };
-  }>;
+    update: (
+      fields: Partial<
+        Pick<
+          Execution,
+          "threadId" | "turnId" | "totalTokens" | "verification" | "status"
+        >
+      >,
+    ) => void,
+  ): Promise<void>;
 }
 export interface EventStore {
   append(event: FactoryEvent): void;
@@ -140,6 +197,8 @@ export interface EventStore {
   readonly earliest: number;
 }
 export const statusLabel = {
+  failed: "Failed",
+  cancelled: "Cancelled",
   idle: "Idle",
   queued: "Queued",
   planning: "Planning",

@@ -13,7 +13,7 @@ import {
   GitPullRequest,
   Layers3,
   ListTodo,
-  Map,
+  Map as MapIcon,
   Pause,
   Play,
   Plus,
@@ -28,6 +28,7 @@ import type {
   IslandId,
   Task,
 } from "@factory/contracts";
+import { ExecutionDetails } from "./ExecutionDetails";
 import World from "./World";
 import { EventGlyph, eventText, IslandIcon, time } from "./ui";
 
@@ -73,6 +74,9 @@ function Dialog({
     </dialog>
   );
 }
+function isOpenTask(task: Task) {
+  return !["completed", "failed", "cancelled"].includes(task.status);
+}
 function TaskRows({
   tasks,
   open,
@@ -96,7 +100,7 @@ function TaskRows({
             <tr key={t.id}>
               <td>
                 <button className="task-link" onClick={() => open(t.id)}>
-                  <span className="mono task-id">{t.id}</span>
+                  <span className="mono task-id">{t.id.slice(0, 12)}</span>
                   {t.title}
                 </button>
               </td>
@@ -163,7 +167,74 @@ function EventList({
     </div>
   );
 }
+function TaskHistory({
+  task,
+  state,
+  open,
+}: {
+  task: Task;
+  state: FactoryState;
+  open: (id: string) => void;
+}) {
+  const [saved, setSaved] = useState<FactoryEvent[]>([]),
+    [more, setMore] = useState(false),
+    [error, setError] = useState(false);
+  const endpoint = "/api/" + state.mode + "/tasks/" + task.id + "/history";
+  useEffect(() => {
+    const ctl = new AbortController();
+    fetch(endpoint, { signal: ctl.signal })
+      .then(async (r) => {
+        if (!r.ok) throw new Error();
+        const rows: FactoryEvent[] = await r.json();
+        if (!ctl.signal.aborted) {
+          setSaved(rows);
+          setMore(rows.length === 256);
+        }
+      })
+      .catch(() => {
+        if (!ctl.signal.aborted) setError(true);
+      });
+    return () => ctl.abort();
+  }, [endpoint]);
+  const rows = [
+    ...new Map(
+      [...saved, ...state.events.filter((e) => e.taskId === task.id)].map(
+        (e) => [e.id, e],
+      ),
+    ).values(),
+  ].sort((a, b) => b.sequence - a.sequence);
+  async function older() {
+    try {
+      const response = await fetch(
+        endpoint + "?before=" + rows.at(-1)?.sequence,
+      );
+      if (!response.ok) throw new Error();
+      const page: FactoryEvent[] = await response.json();
+      setSaved((previous) => [...previous, ...page]);
+      setMore(page.length === 256);
+      setError(false);
+    } catch {
+      setError(true);
+    }
+  }
+  return (
+    <>
+      <EventList state={state} open={open} events={rows} />
+      {more && (
+        <button className="btn" onClick={older}>
+          Older events
+        </button>
+      )}
+      {error && <p role="status">Stored history is temporarily unavailable.</p>}
+    </>
+  );
+}
 export default function App() {
+  const [mode, setMode] = useState<"demo" | "live">("demo");
+  const [createMode, setCreateMode] = useState<"demo" | "live">("demo");
+  const [tokenLimit, setTokenLimit] = useState(32000);
+  const [instructions, setInstructions] = useState(""),
+    [testFile, setTestFile] = useState("");
   const [state, setState] = useState<FactoryState | null>(null),
     [online, setOnline] = useState(false),
     [page, setPage] = useState<Page>("Overview"),
@@ -173,30 +244,38 @@ export default function App() {
     [title, setTitle] = useState(""),
     [filter, setFilter] = useState("All tasks");
   useEffect(() => {
-    const stream = new EventSource("/api/events");
+    setOnline(false);
+    setState(null);
+    const stream = new EventSource(
+      mode === "live" ? "/api/live/events" : "/api/events",
+    );
     stream.addEventListener("snapshot", (ev) => {
       setState(JSON.parse(ev.data));
       setOnline(true);
     });
     stream.onerror = () => setOnline(false);
     return () => stream.close();
-  }, []);
+  }, [mode]);
   function show(i: Inspector | null) {
     setError("");
+    if (i?.kind === "new") setCreateMode(mode);
     setInspect(i);
   }
   const openTask = (id: string) => show({ kind: "task", id });
   const select = (id: IslandId, agent = false) =>
     show({ kind: agent ? "agent" : "island", id });
-  async function command(path: string, body: unknown) {
+  async function command(path: string, body: unknown, target = mode) {
     setBusy(true);
     setError("");
     try {
-      const r = await fetch("/api/" + path, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      const r = await fetch(
+        (target === "live" ? "/api/live/" : "/api/") + path,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
       const data = await r.json();
       if (!r.ok) throw new Error(data.error ?? "Command failed");
       return data;
@@ -210,9 +289,24 @@ export default function App() {
   async function create(e: FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
-    const task = await command("tasks", { title: title.trim() });
+    const task = await command(
+      "tasks",
+      createMode === "demo"
+        ? { title: title.trim() }
+        : {
+            title: title.trim(),
+            instructions: instructions.trim(),
+            tokenLimit,
+            ...(testFile.trim() ? { testFile: testFile.trim() } : {}),
+          },
+      createMode,
+    );
     if (task) {
       setTitle("");
+      setTokenLimit(32000);
+      setTestFile("");
+      setInstructions("");
+      setMode(createMode);
       openTask(task.id);
     }
   }
@@ -228,6 +322,14 @@ export default function App() {
       ? islands.find((i) => i.id === inspect.id)
       : undefined;
   const agent = state?.agents.find((a) => a.id === island?.id);
+  const agentName =
+    mode === "demo"
+      ? island?.agent
+      : island?.id === "development"
+        ? "Codex"
+        : island?.id === "quality"
+          ? "Node verifier"
+          : "Unassigned";
   const feed = events.filter(
     (e) =>
       !["agent.status_changed", "agent.assigned", "task.blocked"].includes(
@@ -235,7 +337,11 @@ export default function App() {
       ),
   );
   const disabled = busy || !online;
-  const icons = { Overview: Map, Tasks: ListTodo, Approvals: GitPullRequest };
+  const icons = {
+    Overview: MapIcon,
+    Tasks: ListTodo,
+    Approvals: GitPullRequest,
+  };
   return (
     <>
       <header className="masthead">
@@ -267,10 +373,17 @@ export default function App() {
               );
             })}
           </nav>
-          <div className="mode">
+          <button
+            className="mode"
+            title="Switch execution mode"
+            onClick={() => {
+              show(null);
+              setMode(mode === "demo" ? "live" : "demo");
+            }}
+          >
             <FlaskConical size={14} />
-            Demo mode
-          </div>
+            {mode === "demo" ? "Demo mode" : "Live mode"}
+          </button>
         </div>
       </header>
       <main>
@@ -291,18 +404,24 @@ export default function App() {
                 ? "A live view of your islands, agents, and work in motion."
                 : page === "Tasks"
                   ? "Follow each task from its first brief to release."
-                  : "Review the simulated releases waiting for your decision."}
+                  : mode === "demo"
+                    ? "Review the simulated releases waiting for your decision."
+                    : "Review the coding scope before approving a live run."}
             </p>
           </div>
           <div className="actions">
-            <button
-              className="btn"
-              disabled={disabled}
-              onClick={() => command("simulation", { paused: !state?.paused })}
-            >
-              {state?.paused ? <Play size={15} /> : <Pause size={15} />}{" "}
-              {state?.paused ? "Resume" : "Pause"}
-            </button>
+            {mode === "demo" && (
+              <button
+                className="btn"
+                disabled={disabled}
+                onClick={() =>
+                  command("simulation", { paused: !state?.paused })
+                }
+              >
+                {state?.paused ? <Play size={15} /> : <Pause size={15} />}{" "}
+                {state?.paused ? "Resume" : "Pause"}
+              </button>
+            )}
             <button
               className="btn primary"
               disabled={disabled}
@@ -378,7 +497,7 @@ export default function App() {
                       <ListTodo size={18} />
                       Task queue{" "}
                       <span className="panel-count">
-                        {tasks.filter((t) => t.status !== "completed").length}
+                        {tasks.filter(isOpenTask).length}
                       </span>
                     </div>
                     <button
@@ -389,9 +508,7 @@ export default function App() {
                     </button>
                   </div>
                   <TaskRows
-                    tasks={tasks
-                      .filter((t) => t.status !== "completed")
-                      .slice(0, 4)}
+                    tasks={tasks.filter(isOpenTask).slice(0, 4)}
                     open={openTask}
                   />
                 </section>
@@ -428,7 +545,7 @@ export default function App() {
                         ? t.status === "completed"
                         : filter === "Awaiting approval"
                           ? t.status === "blocked"
-                          : !["completed", "blocked"].includes(t.status)),
+                          : isOpenTask(t) && t.status !== "blocked"),
                   )}
                   open={openTask}
                 />
@@ -460,10 +577,14 @@ export default function App() {
                     <button
                       className="btn"
                       disabled={disabled}
-                      onClick={() => command("tasks/" + t.id + "/approve", {})}
+                      onClick={() =>
+                        mode === "live"
+                          ? openTask(t.id)
+                          : command("tasks/" + t.id + "/approve", {})
+                      }
                     >
                       <Check size={15} />
-                      Approve
+                      {mode === "live" ? "Review scope" : "Approve"}
                     </button>
                   </div>
                 ))}
@@ -489,7 +610,7 @@ export default function App() {
         <Dialog
           title={
             inspect.kind === "new"
-              ? "New demonstration task"
+              ? "New task"
               : inspect.kind === "task"
                 ? "Task inspector"
                 : inspect.kind === "events"
@@ -504,13 +625,25 @@ export default function App() {
             <form onSubmit={create}>
               <span className="detail-kicker">
                 <FlaskConical size={15} />
-                Demo mode
+                {createMode === "demo" ? "Demo mode" : "Live mode"}
               </span>
               <h2>Create a task</h2>
               <p>
-                New work starts on Planning Island and moves through the
-                factory.
+                {createMode === "demo"
+                  ? "New work starts on Planning Island and moves through the factory."
+                  : "A live task waits for approval before Codex starts."}
               </p>
+              <label htmlFor="execution-mode">Execution mode</label>
+              <select
+                id="execution-mode"
+                value={createMode}
+                onChange={(e) =>
+                  setCreateMode(e.target.value === "live" ? "live" : "demo")
+                }
+              >
+                <option value="demo">Demo</option>
+                <option value="live">Live � Codex</option>
+              </select>
               <label htmlFor="title">Task title</label>
               <input
                 autoFocus
@@ -521,6 +654,36 @@ export default function App() {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
+              {createMode === "live" && (
+                <>
+                  <label htmlFor="instructions">Task instructions</label>
+                  <textarea
+                    required
+                    id="instructions"
+                    maxLength={2500}
+                    rows={4}
+                    value={instructions}
+                    onChange={(e) => setInstructions(e.target.value)}
+                  />
+                  <label htmlFor="verify-file">Node test file (optional)</label>
+                  <input
+                    id="verify-file"
+                    placeholder="tests/example.test.mjs"
+                    value={testFile}
+                    onChange={(e) => setTestFile(e.target.value)}
+                  />
+                  <label htmlFor="token-limit">Reported token threshold</label>
+                  <input
+                    id="token-limit"
+                    type="number"
+                    min={1}
+                    max={128000}
+                    required
+                    value={tokenLimit}
+                    onChange={(e) => setTokenLimit(Number(e.target.value))}
+                  />
+                </>
+              )}
               <div className="form-actions">
                 <button
                   type="button"
@@ -542,7 +705,7 @@ export default function App() {
           {inspect.kind === "events" && (
             <>
               <h2>Factory events</h2>
-              <p>Recent events from the demo run.</p>
+              <p>Recent {mode} events.</p>
               <EventList events={events} state={state} open={openTask} />
             </>
           )}
@@ -570,7 +733,16 @@ export default function App() {
                   Task progress <b>{task.progress}%</b>
                 </div>
                 <progress className="wide" value={task.progress} max={100} />
-                {task.status === "blocked" && (
+                {task.execution && (
+                  <ExecutionDetails
+                    task={task}
+                    disabled={disabled}
+                    action={(act, body) =>
+                      command("tasks/" + task.id + "/" + act, body)
+                    }
+                  />
+                )}
+                {!task.execution && task.status === "blocked" && (
                   <button
                     className="btn approve"
                     disabled={disabled}
@@ -581,8 +753,9 @@ export default function App() {
                   </button>
                 )}
                 <h3>Task history</h3>
-                <EventList
-                  events={events.filter((e) => e.taskId === task.id)}
+                <TaskHistory
+                  key={task.id}
+                  task={task}
                   state={state}
                   open={openTask}
                 />
@@ -594,9 +767,7 @@ export default function App() {
             <>
               <IslandIcon id={island.id} />
               <h2>
-                {inspect.kind === "agent"
-                  ? island.agent
-                  : island.name + " Island"}
+                {inspect.kind === "agent" ? agentName : island.name + " Island"}
               </h2>
               <p>{island.role}</p>
               {inspect.kind === "island" ? (
@@ -607,7 +778,7 @@ export default function App() {
                     onClick={() => select(island.id, true)}
                   >
                     <Activity size={17} />
-                    <strong>{island.agent}</strong>
+                    <strong>{agentName}</strong>
                     <span className={"status " + agent.status}>
                       {statusLabel[agent.status]}
                     </span>
@@ -615,9 +786,7 @@ export default function App() {
                   </button>
                   <h3>Island tasks</h3>
                   {tasks
-                    .filter(
-                      (t) => t.island === island.id && t.status !== "completed",
-                    )
+                    .filter((t) => t.island === island.id && isOpenTask(t))
                     .map((t) => (
                       <button
                         className="inspect-row"
@@ -630,7 +799,7 @@ export default function App() {
                       </button>
                     ))}
                   {!tasks.some(
-                    (t) => t.island === island.id && t.status !== "completed",
+                    (t) => t.island === island.id && isOpenTask(t),
                   ) && <p>No active tasks on this island.</p>}
                 </>
               ) : (

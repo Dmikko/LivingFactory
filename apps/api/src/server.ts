@@ -1,21 +1,38 @@
 import Fastify from "fastify";
 import { z } from "zod";
-import { taskInput } from "@factory/contracts";
+import { liveInput, taskInput } from "@factory/contracts";
 import { CapacityError, Factory } from "./factory.ts";
 
-export function api(factory = new Factory(), interval = 6500) {
+import { Conflict, LiveFactory } from "./live.ts";
+import type { Ledger } from "./ledger.ts";
+export function api(
+  factory = new Factory(),
+  interval = 6500,
+  durable?: { live: LiveFactory; ledger: Ledger },
+) {
   const app = Fastify({ bodyLimit: 4096 });
   app.addHook("onRequest", async (req, reply) => {
+    if (
+      !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(req.headers.host ?? "")
+    )
+      return reply.code(403).send({ error: "Local access only." });
+    if (
+      req.url.startsWith("/api/live/") &&
+      req.method === "POST" &&
+      (!req.headers.origin ||
+        !req.headers["content-type"]?.startsWith("application/json"))
+    )
+      return reply
+        .code(403)
+        .send({ error: "Open the local Hub to send Live commands." });
     if (
       req.method === "POST" &&
       req.headers.origin &&
       req.headers.origin !== "http://" + req.headers.host
     ) {
-      return reply
-        .code(403)
-        .send({
-          error: "Open the factory in its local workspace to send commands.",
-        });
+      return reply.code(403).send({
+        error: "Open the factory in its local workspace to send commands.",
+      });
     }
   });
   app.get("/api/health", async () => ({ ok: true, mode: "demo" }));
@@ -55,72 +72,137 @@ export function api(factory = new Factory(), interval = 6500) {
     },
   );
   const streams = new Set<import("node:http").ServerResponse>();
-  app.get("/api/events", (req, reply) => {
-    reply.hijack();
-    const res = reply.raw;
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    });
-    const send = (data: string) => {
-      if (res.destroyed) return;
-      if (res.writableLength > 512 * 1024) {
-        res.destroy();
-        return;
-      }
-      res.write(data);
-    };
-    const [priorRun, priorSequence] = String(
-      req.headers["last-event-id"] ?? "",
-    ).split("/");
-    const cursor = Number(priorSequence);
-    let last = factory.state.sequence;
-    const events = (from: number) => {
-      for (const event of factory.store.after(from))
-        send("event: factory-event\ndata: " + JSON.stringify(event) + "\n\n");
-    };
-    if (
-      priorRun === factory.state.runId &&
-      Number.isSafeInteger(cursor) &&
-      cursor >= factory.store.earliest - 1 &&
-      cursor <= last
-    )
-      events(cursor);
-    const snapshot = () => {
-      send(
-        "id: " +
-          factory.state.runId +
-          "/" +
-          factory.state.sequence +
-          "\nevent: snapshot\ndata: " +
-          JSON.stringify(factory.state) +
-          "\n\n",
-      );
-    };
-    const update = () => {
-      events(last);
-      last = factory.state.sequence;
+  const subscribe = (path: string, source: Factory | LiveFactory) =>
+    app.get(path, (req, reply) => {
+      reply.hijack();
+      const res = reply.raw;
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      });
+      const send = (data: string) => {
+        if (res.destroyed) return;
+        if (res.writableLength > 512 * 1024) {
+          res.destroy();
+          return;
+        }
+        res.write(data);
+      };
+      const [priorRun, priorSequence] = String(
+        req.headers["last-event-id"] ?? "",
+      ).split("/");
+      const cursor = Number(priorSequence);
+      let last = source.state.sequence;
+      const events = (from: number) => {
+        for (const event of source.store.after(from))
+          send("event: factory-event\ndata: " + JSON.stringify(event) + "\n\n");
+      };
+      if (
+        priorRun === source.state.runId &&
+        Number.isSafeInteger(cursor) &&
+        cursor >= source.store.earliest - 1 &&
+        cursor <= last
+      )
+        events(cursor);
+      const snapshot = () => {
+        send(
+          "id: " +
+            source.state.runId +
+            "/" +
+            source.state.sequence +
+            "\nevent: snapshot\ndata: " +
+            JSON.stringify(source.state) +
+            "\n\n",
+        );
+      };
+      const update = () => {
+        events(last);
+        last = source.state.sequence;
+        snapshot();
+      };
       snapshot();
-    };
-    snapshot();
-    factory.listeners.add(update);
-    streams.add(res);
-    const heartbeat = setInterval(() => send(": heartbeat\n\n"), 15000);
-    res.on("close", () => {
-      clearInterval(heartbeat);
-      factory.listeners.delete(update);
-      streams.delete(res);
+      source.listeners.add(update);
+      streams.add(res);
+      const heartbeat = setInterval(() => send(": heartbeat\n\n"), 15000);
+      res.on("close", () => {
+        clearInterval(heartbeat);
+        source.listeners.delete(update);
+        streams.delete(res);
+      });
     });
-  });
+  subscribe("/api/events", factory);
+  if (durable) {
+    const { live, ledger } = durable;
+    subscribe("/api/live/events", live);
+    app.get("/api/live/state", async () => live.state);
+    for (const mode of ["live", "demo"] as const) {
+      app.get<{ Params: { id: string }; Querystring: { before?: string } }>(
+        "/api/" + mode + "/tasks/:id/history",
+        async (req, reply) => {
+          const before = Number(req.query.before ?? Number.MAX_SAFE_INTEGER);
+          if (!Number.isSafeInteger(before) || before < 1)
+            return reply.code(400).send({ error: "Invalid history cursor." });
+          return ledger.history(mode, req.params.id, before);
+        },
+      );
+    }
+    app.post("/api/live/tasks", async (req, reply) => {
+      const input = liveInput.safeParse(req.body);
+      if (!input.success)
+        return reply
+          .code(400)
+          .send({
+            error:
+              "Enter instructions and a repository-relative Node test filename, or leave verification empty.",
+          });
+      return reply.code(201).send(await live.create(input.data));
+    });
+    app.post<{ Params: { id: string; action: string } }>(
+      "/api/live/tasks/:id/:action",
+      async (req, reply) => {
+        const { id, action } = req.params;
+        try {
+          if (action === "approve") {
+            const data = z.object({ runId: z.uuid() }).safeParse(req.body);
+            if (!data.success)
+              return reply
+                .code(400)
+                .send({ error: "The exact run ID is required." });
+            live.approve(id, data.data.runId);
+          } else if (action === "cancel") live.cancel(id);
+          else if (action === "retry") {
+            const body = z
+              .object({
+                tokenLimit: z.number().int().min(1).max(128000).optional(),
+              })
+              .strict()
+              .safeParse(req.body);
+            if (!body.success)
+              return reply
+                .code(400)
+                .send({ error: "Choose a token threshold of 1�128,000." });
+            live.retry(id, body.data.tokenLimit);
+          } else return reply.code(404).send();
+          return reply.code(202).send({ accepted: true });
+        } catch (e) {
+          if (e instanceof Conflict)
+            return reply.code(409).send({ error: e.message });
+          throw e;
+        }
+      },
+    );
+  }
   const timer = setInterval(() => {
-    if (streams.size) factory.tick();
+    if (factory.listeners.size > (durable ? 1 : 0)) factory.tick();
   }, interval);
   timer.unref();
   app.addHook("preClose", async () => {
     clearInterval(timer);
     for (const stream of streams) stream.end();
+    await durable?.live.close();
+    durable?.ledger.db.close();
   });
   return app;
 }

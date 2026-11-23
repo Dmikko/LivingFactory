@@ -4,6 +4,7 @@ import { bridge, character, cloud, island, sites } from "./models";
 import type { AgentStatus } from "@factory/contracts";
 export interface MapData {
   statuses: AgentStatus[];
+  visible?: boolean[];
   paused: boolean;
 }
 const statusColors: Record<AgentStatus, string> = {
@@ -160,8 +161,10 @@ export function renderWorld(
       ),
       camera,
     );
-    return ray.intersectObjects([...meshes, ...characters, ...marks], false)[0]
-      ?.object.userData;
+    return ray.intersectObjects(
+      [...meshes, ...characters, ...marks].filter((m) => m.visible),
+      false,
+    )[0]?.object.userData;
   };
   let down = [0, 0],
     hover = -1;
@@ -210,7 +213,9 @@ export function renderWorld(
       puff.material.opacity = (1 - phase) * 0.65;
     });
     sites.forEach(([x, , z], i) => {
-      const p = new T.Vector3(x, i < 2 ? -1.35 : -1.96, z + 1.15).project(camera),
+      const p = new T.Vector3(x, i < 2 ? -1.35 : -1.96, z + 1.15).project(
+          camera,
+        ),
         label = labels[i];
       label.style.left = (p.x * 0.5 + 0.5) * 100 + "%";
       label.style.top = (0.5 - p.y * 0.5) * 100 + "%";
@@ -225,6 +230,7 @@ export function renderWorld(
           blocked: 0,
           completed: 1.2,
         }[status];
+      agent.visible = marks[i].visible = data.visible?.[i] ?? true;
       agent.position.y =
         0.17 +
         (speed
