@@ -1,4 +1,6 @@
 import Fastify from "fastify";
+import { Reviews } from "./reviews.ts";
+import { ReviewError } from "./revision.ts";
 import { z } from "zod";
 import { liveInput, taskInput } from "@factory/contracts";
 import { CapacityError, Factory } from "./factory.ts";
@@ -133,8 +135,65 @@ export function api(
       });
     });
   subscribe("/api/events", factory);
+  let reviews: Reviews | undefined;
   if (durable) {
     const { live, ledger } = durable;
+    const review = new Reviews(ledger, live.repo);
+    reviews = review;
+    const endpoint = "/api/live/tasks/:id/runs/:runId/review";
+    const lookup = (params: { id: string; runId: string }) => {
+      const run = live.state.tasks
+        .find((t) => t.id === params.id)
+        ?.execution?.runs.find((r) => r.id === params.runId);
+      if (!run || run.status !== "completed")
+        throw new ReviewError("Completed Live run required.");
+      return run;
+    };
+    app.setErrorHandler((e, _, reply) => {
+      if (e instanceof ReviewError)
+        return reply.code(409).send({ error: e.message });
+      return reply
+        .code(
+          typeof e === "object" &&
+            e &&
+            "statusCode" in e &&
+            typeof e.statusCode === "number"
+            ? e.statusCode
+            : 500,
+        )
+        .send({ error: "Request could not be completed." });
+    });
+    type Params = { id: string; runId: string };
+    app.get<{ Params: Params; Querystring: { current?: string } }>(
+      endpoint,
+      async (req) => review.open(lookup(req.params), req.query.current === "1"),
+    );
+    app.get<{ Params: Params }>(endpoint + "/history", async (req) =>
+      review.history(lookup(req.params).id),
+    );
+    app.post<{ Params: Params }>(endpoint, async (req, reply) => {
+      const body = z
+        .object({
+          revision: z.string().regex(/^[0-9a-f]{64}$/),
+          action: z.enum([
+            "approved",
+            "rejected",
+            "changes_requested",
+            "integrate",
+          ]),
+        })
+        .strict()
+        .safeParse(req.body);
+      if (!body.success)
+        return reply
+          .code(400)
+          .send({ error: "Choose a decision and a reviewed revision." });
+      const run = lookup(req.params),
+        { action, revision } = body.data;
+      return action === "integrate"
+        ? review.integrate(run, revision)
+        : review.decide(run, revision, action);
+    });
     subscribe("/api/live/events", live);
     app.get("/api/live/state", async () => live.state);
     for (const mode of ["live", "demo"] as const) {
@@ -151,12 +210,10 @@ export function api(
     app.post("/api/live/tasks", async (req, reply) => {
       const input = liveInput.safeParse(req.body);
       if (!input.success)
-        return reply
-          .code(400)
-          .send({
-            error:
-              "Enter instructions and a repository-relative Node test filename, or leave verification empty.",
-          });
+        return reply.code(400).send({
+          error:
+            "Enter instructions and a repository-relative Node test filename, or leave verification empty.",
+        });
       return reply.code(201).send(await live.create(input.data));
     });
     app.post<{ Params: { id: string; action: string } }>(
@@ -202,6 +259,7 @@ export function api(
     clearInterval(timer);
     for (const stream of streams) stream.end();
     await durable?.live.close();
+    await reviews?.close();
     durable?.ledger.db.close();
   });
   return app;

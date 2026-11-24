@@ -104,7 +104,49 @@ export type RunStatus =
   | "failed"
   | "interrupted"
   | "timed_out";
+export interface ReviewFile {
+  path: string;
+  previous?: string;
+  status: string;
+  patch?: string;
+  reason?: string;
+}
+export interface ReviewSnapshot {
+  revision: string;
+  base: string;
+  target: string;
+  tree: string;
+  files: ReviewFile[];
+  eligible: boolean;
+}
+export interface ReviewHistory {
+  records: {
+    revision: string;
+    status: string;
+    branch: string | null;
+    commit_id: string | null;
+    checks: { name: string; exit: number | null; detail: string }[];
+  }[];
+  audit: {
+    revision: string;
+    status: string;
+    occurred: string;
+    detail: string;
+  }[];
+}
 export interface Execution {
+  profile?: "local" | "small" | "architecture";
+  budgetPolicy?: "warn" | "cancel";
+  softPercent?: number;
+  warned?: boolean;
+  model?: string;
+  effort?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedInputTokens?: number;
+  toolCalls?: number;
+  toolFailures?: number;
+  transportRetries?: number;
   id: string;
   tokenLimit?: number;
   status: RunStatus;
@@ -130,6 +172,9 @@ export interface Execution {
 export const liveInput = taskInput
   .extend({
     tokenLimit: z.number().int().min(1).max(128000).optional(),
+    profile: z.enum(["local", "small", "architecture"]).optional(),
+    budgetPolicy: z.enum(["warn", "cancel"]).optional(),
+    softPercent: z.number().int().min(1).max(100).optional(),
     instructions: z.string().trim().min(1).max(2500),
     testFile: z
       .string()
@@ -185,7 +230,19 @@ export interface CodexAppServerAdapter {
       fields: Partial<
         Pick<
           Execution,
-          "threadId" | "turnId" | "totalTokens" | "verification" | "status"
+          | "threadId"
+          | "turnId"
+          | "totalTokens"
+          | "verification"
+          | "status"
+          | "model"
+          | "effort"
+          | "inputTokens"
+          | "outputTokens"
+          | "cachedInputTokens"
+          | "toolCalls"
+          | "toolFailures"
+          | "transportRetries"
         >
       >,
     ) => void,

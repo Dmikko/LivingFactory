@@ -233,6 +233,9 @@ export default function App() {
   const [mode, setMode] = useState<"demo" | "live">("demo");
   const [createMode, setCreateMode] = useState<"demo" | "live">("demo");
   const [tokenLimit, setTokenLimit] = useState(32000);
+  const [profile, setProfile] = useState("local"),
+    [budgetPolicy, setBudgetPolicy] = useState("cancel"),
+    [softPercent, setSoftPercent] = useState(80);
   const [instructions, setInstructions] = useState(""),
     [testFile, setTestFile] = useState("");
   const [state, setState] = useState<FactoryState | null>(null),
@@ -297,6 +300,9 @@ export default function App() {
             title: title.trim(),
             instructions: instructions.trim(),
             tokenLimit,
+            profile,
+            budgetPolicy,
+            softPercent,
             ...(testFile.trim() ? { testFile: testFile.trim() } : {}),
           },
       createMode,
@@ -671,6 +677,43 @@ export default function App() {
                     placeholder="tests/example.test.mjs"
                     value={testFile}
                     onChange={(e) => setTestFile(e.target.value)}
+                  />
+                  <label htmlFor="model-profile">Execution profile</label>
+                  <select
+                    id="model-profile"
+                    value={profile}
+                    onChange={(e) => setProfile(e.target.value)}
+                  >
+                    <option value="local">Local default · low reasoning</option>
+                    <option value="small">Small task · Sol Low</option>
+                    <option value="architecture">
+                      Architecture · Astra High
+                    </option>
+                  </select>
+                  <label htmlFor="budget-policy">
+                    At the reported threshold
+                  </label>
+                  <select
+                    id="budget-policy"
+                    value={budgetPolicy}
+                    onChange={(e) => setBudgetPolicy(e.target.value)}
+                  >
+                    <option value="cancel">
+                      Interrupt on next report over limit
+                    </option>
+                    <option value="warn">Warn and continue</option>
+                  </select>
+                  <label htmlFor="soft-warning">
+                    Soft warning (% of threshold)
+                  </label>
+                  <input
+                    id="soft-warning"
+                    type="number"
+                    min="1"
+                    max="100"
+                    required
+                    value={softPercent}
+                    onChange={(e) => setSoftPercent(Number(e.target.value))}
                   />
                   <label htmlFor="token-limit">Reported token threshold</label>
                   <input

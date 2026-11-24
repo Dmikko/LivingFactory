@@ -51,3 +51,15 @@ The default deadline is ten minutes with one manually approved retry. Reported t
 The recent SSE window contains 256 events. Earlier history remains accessible through the inspector and the paginated task history endpoint. Automated tests use isolated state and fixtures. To review a previously completed live coding run without invoking the model again, set `FACTORY_REVIEW_TASK` to its task ID and run `npm run test:live:review` against the running Hub. Set `FACTORY_REVIEW_URL` if it uses a different port. See the [milestone acceptance record](docs/live-acceptance.md).
 
 See [the specification](SPEC.md), [architecture](ARCHITECTURE.md) and [the execution decision](docs/decisions/0002-local-execution.md).
+
+## Review a completed Live run
+
+From the repository root, build the local verifier with Docker using Linux containers:
+
+```sh
+docker build --tag living-factory-verifier:m3 --file ops/verification.Dockerfile .
+```
+
+Rebuild the image when the dependency lock or workspace manifests change. Choose **Live mode**, open a completed task and select **Review changes**. Inspect its diffs and execution tests. **Approve revision** records the exact source and target. **Integrate locally** creates a local branch and runs verification. The inspector shows the checks, commit and review history. **Recheck integration** repeats failed checks against the retained commit.
+
+Live task creation offers local default, Sol Low and Astra High profiles. Select a warning percentage and choose whether a subsequent usage report should interrupt execution. Model access depends on the signed-in account. Historical fields without an observed measurement show a dash.

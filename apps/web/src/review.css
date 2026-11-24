@@ -1,0 +1,77 @@
+dialog:has(.code-review) {
+  width: min(920px, 94vw);
+}
+.code-review {
+  border-top: 1px solid #344454;
+  padding-top: 1rem;
+  overflow-wrap: anywhere;
+}
+.review-files,
+.review-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin: 0.7rem 0;
+}
+.review-files button {
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #687885;
+  border-radius: 5px;
+  padding: 0.4rem 0.65rem;
+  overflow-wrap: anywhere;
+}
+.review-files button[aria-pressed="true"] {
+  border-color: #73cfaf;
+  background: #25483f;
+  color: #e3fff3;
+}
+.patch {
+  max-width: 100%;
+  overflow: auto;
+  max-height: 22rem;
+  background: #15232b;
+  color: #e4f0f1;
+  border-radius: 6px;
+  padding: 0.5rem 0;
+}
+.patch-line {
+  display: flex;
+  align-items: baseline;
+  min-width: max-content;
+  font:
+    12px/1.7 Consolas,
+    monospace;
+  white-space: pre;
+}
+.patch-line > span {
+  box-sizing: border-box;
+  width: 3em;
+  text-align: right;
+  padding-right: 0.55em;
+  color: #a4b6bf;
+  user-select: none;
+}
+.patch-line code {
+  font: inherit;
+  padding-right: 0.75rem;
+}
+.patch-line.add {
+  background: #1e4036;
+}
+.patch-line.del {
+  background: #4c2d32;
+}
+.patch-line.hunk {
+  color: #a0ccdf;
+}
+.patch-line b {
+  color: #d8d5ff;
+}
+.code-review details {
+  margin: 0.75rem 0;
+}
+.code-review summary {
+  cursor: pointer;
+}

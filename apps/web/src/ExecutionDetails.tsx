@@ -1,5 +1,6 @@
 import type { Task } from "@factory/contracts";
 import { useState } from "react";
+import { CodeReview } from "./CodeReview";
 export function ExecutionDetails({
   task,
   disabled,
@@ -113,6 +114,43 @@ export function ExecutionDetails({
                 <dd>{r.totalTokens.toLocaleString()}</dd>
               </>
             )}
+            <dt>Usage</dt>
+            <dd>
+              {r.model ?? "Model unavailable"} ·{" "}
+              {r.effort ?? "effort unavailable"}
+              <br />
+              Input {r.inputTokens?.toLocaleString() ?? "—"} · cached input{" "}
+              {r.cachedInputTokens?.toLocaleString() ?? "—"} · output{" "}
+              {r.outputTokens?.toLocaleString() ?? "—"}
+              <br />
+              Tool calls {r.toolCalls ?? "—"} · tool failures{" "}
+              {r.toolFailures ?? "—"} · transport retries{" "}
+              {r.transportRetries ?? "—"}
+              <br />
+              {r.decided && (
+                <>
+                  Approval wait{" "}
+                  {Math.round(
+                    (Date.parse(r.decided) - Date.parse(r.requested)) / 1000,
+                  )}
+                  s ·{" "}
+                </>
+              )}
+              {r.ended && r.decided && (
+                <>
+                  Duration{" "}
+                  {Math.round(
+                    (Date.parse(r.ended) - Date.parse(r.decided)) / 1000,
+                  )}
+                  s
+                </>
+              )}
+              <br />
+              {r.budgetPolicy === "warn"
+                ? "Warn only"
+                : "Interrupt after reported usage exceeds threshold"}
+              {r.warned ? " · soft warning reached" : ""}
+            </dd>
             {r.ended && (
               <>
                 <dt>Outcome</dt>
@@ -141,6 +179,7 @@ export function ExecutionDetails({
               </>
             )}
           </dl>
+          {r.status === "completed" && <CodeReview id={task.id} run={r} />}
         </div>
       ))}
     </section>

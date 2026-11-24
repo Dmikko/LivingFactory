@@ -21,7 +21,14 @@ export class Ledger {
             "utf8",
           ),
         );
-      else if (version !== 1)
+      if (version === 0 || version === 1)
+        this.db.exec(
+          readFileSync(
+            new URL("../migrations/002-review.sql", import.meta.url),
+            "utf8",
+          ),
+        );
+      else if (version !== 2)
         throw new Error("Unsupported factory database version");
       this.db.exec("COMMIT");
     } catch (error) {

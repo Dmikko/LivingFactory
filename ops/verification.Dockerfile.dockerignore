@@ -1,0 +1,13 @@
+**
+!package.json
+!package-lock.json
+!apps/
+!apps/api/
+!apps/api/package.json
+!apps/web/
+!apps/web/package.json
+!packages/
+!packages/contracts/
+!packages/contracts/package.json
+!ops/
+!ops/prepare-verification.mjs

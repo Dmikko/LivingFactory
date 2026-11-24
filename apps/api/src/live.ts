@@ -38,7 +38,7 @@ export class LiveFactory {
   listeners = new Set<() => void>();
   private ledger: Ledger;
   private policy: typeof limits;
-  private repo: string;
+  readonly repo: string;
   private adapter: CodexAppServerAdapter;
   private active?: {
     id: string;
@@ -134,6 +134,9 @@ export class LiveFactory {
       id: randomUUID(),
       status: "pending",
       tokenLimit: data.tokenLimit ?? this.policy.maxTotalTokensPerTask,
+      profile: data.profile ?? "local",
+      budgetPolicy: data.budgetPolicy ?? "cancel",
+      softPercent: data.softPercent ?? 80,
       base,
       requested: new Date().toISOString(),
       files: [],
@@ -178,6 +181,9 @@ export class LiveFactory {
       id: randomUUID(),
       status: "pending",
       tokenLimit,
+      profile: previous.profile,
+      budgetPolicy: previous.budgetPolicy,
+      softPercent: previous.softPercent,
       base: previous.base,
       requested: new Date().toISOString(),
       files: [],
@@ -271,7 +277,25 @@ export class LiveFactory {
       });
       await this.adapter.run(t, run.worktree!, this, signal, (fields) => {
         signal.throwIfAborted();
+        if (
+          fields.totalTokens !== undefined &&
+          fields.totalTokens < (run.totalTokens ?? 0)
+        )
+          return;
         Object.assign(run, fields);
+        const threshold = run.tokenLimit ?? this.policy.maxTotalTokensPerTask;
+        if (
+          !run.warned &&
+          fields.totalTokens !== undefined &&
+          fields.totalTokens >=
+            Math.ceil((threshold * (run.softPercent ?? 80)) / 100)
+        ) {
+          run.warned = true;
+          this.activity(
+            t,
+            "Reported token usage reached the soft warning threshold.",
+          );
+        }
         if (fields.status === "running") {
           t.status = "working";
           t.progress = 25;
@@ -288,8 +312,9 @@ export class LiveFactory {
         }
         this.notify();
         if (
+          run.budgetPolicy !== "warn" &&
           (fields.totalTokens ?? 0) >
-          (run.tokenLimit ?? this.policy.maxTotalTokensPerTask)
+            (run.tokenLimit ?? this.policy.maxTotalTokensPerTask)
         )
           ctl.abort("budget");
       });

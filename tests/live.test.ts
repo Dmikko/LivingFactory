@@ -218,3 +218,48 @@ it("enforces the deadline and stops an attempt on reported usage", async () => {
   f.approve(timed.id, second.id);
   await wait(() => second.status === "timed_out");
 });
+it("keeps cumulative usage per fresh run and persists one advisory warning", async () => {
+  const adapter: CodexAppServerAdapter = {
+    mode: "live",
+    async run(_task, _cwd, _sink, signal, update) {
+      for (const totalTokens of [9, 12, 12, 10])
+        update({
+          totalTokens,
+          inputTokens: totalTokens - 2,
+          cachedInputTokens: 4,
+          outputTokens: 2,
+        });
+      expect(signal.aborted).toBe(false);
+    },
+  };
+  const factory = new LiveFactory(ledger, repo, adapter);
+  for (let i = 0; i < 2; i++) {
+    const t = await factory.create({
+      ...input,
+      tokenLimit: 10,
+      budgetPolicy: "warn",
+      softPercent: 80,
+      profile: "small",
+    });
+    const run = t.execution!.runs[0];
+    factory.approve(t.id, run.id);
+    await wait(() => run.status === "completed");
+    expect(run).toMatchObject({
+      totalTokens: 12,
+      inputTokens: 10,
+      outputTokens: 2,
+      cachedInputTokens: 4,
+      warned: true,
+      profile: "small",
+    });
+    expect(
+      ledger
+        .history("live", t.id)
+        .filter(
+          (e) =>
+            e.type === "run.activity" &&
+            e.payload.detail.includes("soft warning"),
+        ),
+    ).toHaveLength(1);
+  }
+});

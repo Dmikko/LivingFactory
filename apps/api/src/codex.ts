@@ -21,6 +21,7 @@ const envelope = z.object({
 });
 const tool = z.object({
   type: z.string(),
+  id: identifier.optional(),
   status: z.string().optional(),
   exitCode: z.number().int().nullish(),
 });
@@ -69,6 +70,17 @@ export class LocalCodex implements CodexAppServerAdapter {
     update: Update,
   ) {
     signal.throwIfAborted();
+    const run = task.execution!.runs.at(-1)!;
+    const model =
+      run.profile === "architecture"
+        ? "gpt-6.2-astra"
+        : run.profile === "small"
+          ? "gpt-6.2-sol"
+          : undefined;
+    const effort = run.profile === "architecture" ? "high" : "low";
+    const calls = new Set<string>(),
+      failures = new Set<string>();
+    let retries = 0;
     const options = [
       "app-server",
       "--listen",
@@ -98,7 +110,7 @@ export class LocalCodex implements CodexAppServerAdapter {
       "-c",
       "mcp_servers.node_repl.enabled=false",
       "-c",
-      'model_reasoning_effort="low"',
+      "model_reasoning_effort=" + JSON.stringify(effort),
     ];
     if (process.platform === "win32")
       options.push(
@@ -258,6 +270,21 @@ export class LocalCodex implements CodexAppServerAdapter {
         ) {
           const item = tool.parse(p.item),
             name = names[item.type];
+          if (
+            item.id &&
+            [
+              "commandExecution",
+              "fileChange",
+              "codeMode",
+              "dynamicToolCall",
+              "mcpToolCall",
+            ].includes(item.type)
+          ) {
+            calls.add(item.id);
+            if (item.status === "failed" || (item.exitCode ?? 0) !== 0)
+              failures.add(item.id);
+            update({ toolCalls: calls.size, toolFailures: failures.size });
+          }
           if (name)
             activity(
               name +
@@ -274,12 +301,19 @@ export class LocalCodex implements CodexAppServerAdapter {
         } else if (msg.method === "thread/tokenUsage/updated") {
           const usage = z
             .object({
-              total: z.object({ totalTokens: z.number().int().nonnegative() }),
+              total: z.object({
+                totalTokens: z.number().int().nonnegative(),
+                inputTokens: z.number().int().nonnegative().optional(),
+                outputTokens: z.number().int().nonnegative().optional(),
+                cachedInputTokens: z.number().int().nonnegative().optional(),
+              }),
             })
             .parse(p.tokenUsage);
-          update({ totalTokens: usage.total.totalTokens });
-        } else if (msg.method === "error" && p.willRetry === true)
+          update(usage.total);
+        } else if (msg.method === "error" && p.willRetry === true) {
+          update({ transportRetries: ++retries });
           activity("Codex transport reported a retry");
+        }
       } catch {
         fail(
           new Error(
@@ -357,12 +391,14 @@ export class LocalCodex implements CodexAppServerAdapter {
           cwd,
           approvalPolicy: "never",
           sandbox: "workspace-write",
+          ...(model ? { model } : {}),
           config,
           developerInstructions:
             "Implement the approved local task in this worktree. Use only local file and command tools. Do not merge, deploy, commit, install dependencies or access remote services.",
         },
         z.object({
           thread: z.object({ id: identifier }),
+          model: z.string().optional(),
           cwd: z.string(),
           approvalPolicy: z.literal("never"),
           sandbox: z.object({
@@ -380,7 +416,16 @@ export class LocalCodex implements CodexAppServerAdapter {
       )
         throw new Error("Codex returned a different workspace boundary.");
       threadId = thread.thread.id;
-      update({ threadId });
+      if (model && thread.model !== model)
+        throw new Error("Selected model is unavailable for this account.");
+      update({
+        threadId,
+        model: thread.model,
+        effort,
+        toolCalls: 0,
+        toolFailures: 0,
+        transportRetries: 0,
+      });
       const inventory = await rpc(
         "mcpServerStatus/list",
         { threadId, limit: 100 },
@@ -409,6 +454,7 @@ export class LocalCodex implements CodexAppServerAdapter {
           cwd,
           approvalPolicy: "never",
           sandboxPolicy: policy,
+          effort,
           input: [
             {
               type: "text",

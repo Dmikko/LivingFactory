@@ -44,3 +44,13 @@ Live creation resolves the current Git commit and records the requested attempt.
 After the turn, the adapter can execute a reviewed test file through the sandboxed App Server command interface with an argv vector and a 60-second test timeout. The host collects changed paths against the approved starting commit, including untracked files. Cancellation signals the turn and terminates the owned transport. The overall deadline and observed-usage interruption also cover the verification phase.
 
 The service is for a trusted single-user machine. Loopback binding and browser same-origin checks protect the command routes. Other processes running as the same OS user remain within the trust boundary. SQLite snapshots and worktrees remain on disk until the operator archives them.
+
+## Revision review and integration
+
+A completed run exposes its review and audit at `/api/live/tasks/:id/runs/:runId/review` and `/review/history`. Git enumerates tracked and untracked changes. A temporary index constructs a tree from bounded, checked file contents. The revision digest binds the run, execution base, target HEAD and tree. The browser sends only that digest and a decision. Incomplete previews block approval. A local user with access to the repository remains trusted.
+
+Explicit integration snapshots the source again, merges immutable trees using Git plumbing and creates a new local branch. Only the integration branch is checked out. Verified reviews reopen from their stored Git objects. Reloading a review requests the current working files. SQLite stores the decisions, state changes, test receipts and commit. A failed check can be repeated against the same retained commit. Interrupted integrations remain visible after a restart.
+
+The verifier clones a read-only Git bundle inside a disposable Linux container with private loopback, no outbound network, no host ports, no Docker socket and no credential mounts. The server requires a locally built verifier image. Approved project code and tests run as a non-root user with CPU, memory, process and time limits. Stage failures retain a bounded local diagnostic log. The agent runner still uses the Codex App Server sandbox.
+
+Each new execution starts a fresh Codex thread. The adapter replaces per-run totals from cumulative App Server notifications and ignores older totals. Cached input is a subset of input. Advisory warnings and optional cancellation act on reported usage, which can arrive after a threshold has been exceeded.
