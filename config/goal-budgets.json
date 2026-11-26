@@ -1,0 +1,9 @@
+{
+  "dailyCodingRuns": 16,
+  "dailyGoalTokens": 768000,
+  "plannerTokens": 32000,
+  "plannerSeconds": 120,
+  "repairsPerStep": 1,
+  "smallProfile": "local",
+  "complexProfile": "architecture"
+}

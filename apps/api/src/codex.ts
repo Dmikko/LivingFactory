@@ -9,8 +9,39 @@ import type {
   EventSink,
   Execution,
   Task,
+  Usage,
 } from "@factory/contracts";
 
+const textField = { type: "string" };
+const strings = { type: "array", items: textField };
+const fields = {
+  key: textField,
+  title: textField,
+  deliverable: textField,
+  verification: textField,
+  testFile: textField,
+  paths: strings,
+  dependencies: strings,
+  complexity: { type: "string", enum: ["small", "complex"] },
+};
+const plannerSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["risk", "riskReason", "tasks"],
+  properties: {
+    risk: { type: "string", enum: ["ordinary", "escalate"] },
+    riskReason: textField,
+    tasks: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: Object.keys(fields),
+        properties: fields,
+      },
+    },
+  },
+};
 const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
 const object = z.record(z.string(), z.unknown());
 const envelope = z.object({
@@ -63,12 +94,53 @@ function executable() {
 // stay outside the Hub event stream, including on protocol failures.
 export class LocalCodex implements CodexAppServerAdapter {
   readonly mode = "live" as const;
+  async plan(
+    id: string,
+    brief: string,
+    cwd: string,
+    signal: AbortSignal,
+    update: (usage: Usage) => void,
+  ) {
+    const run: Execution = {
+      id,
+      status: "starting",
+      requested: new Date().toISOString(),
+      base: "",
+      files: [],
+      profile: "local",
+    };
+    const scope = {
+      id,
+      title: "Plan the bounded development goal",
+      execution: { instructions: brief, runs: [run] },
+    };
+    const output = await this.session(
+      scope,
+      cwd,
+      { emit: () => {} },
+      signal,
+      update,
+      true,
+    );
+    if (!output) throw Error("Codex returned no structured plan.");
+    return JSON.parse(output) as unknown;
+  }
   async run(
     task: Task,
     cwd: string,
     sink: EventSink,
     signal: AbortSignal,
     update: Update,
+  ) {
+    await this.session(task, cwd, sink, signal, update, false);
+  }
+  private async session(
+    task: Pick<Task, "id" | "title" | "execution">,
+    cwd: string,
+    sink: EventSink,
+    signal: AbortSignal,
+    update: Update,
+    planning: boolean,
   ) {
     signal.throwIfAborted();
     const run = task.execution!.runs.at(-1)!;
@@ -82,6 +154,7 @@ export class LocalCodex implements CodexAppServerAdapter {
           ? "gpt-6.2-sol"
           : undefined;
     const effort = run.profile === "architecture" ? "high" : "low";
+    let planText = "";
     const calls = new Set<string>(),
       failures = new Set<string>();
     let retries = 0;
@@ -272,6 +345,15 @@ export class LocalCodex implements CodexAppServerAdapter {
           msg.method === "item/started" ||
           msg.method === "item/completed"
         ) {
+          if (planning && msg.method === "item/completed") {
+            const final = z
+              .object({
+                type: z.literal("agentMessage"),
+                text: z.string().max(24000),
+              })
+              .safeParse(p.item);
+            if (final.success) planText = final.data.text;
+          }
           const item = tool.parse(p.item),
             name = names[item.type];
           if (
@@ -368,13 +450,15 @@ export class LocalCodex implements CodexAppServerAdapter {
           for (const name of Object.keys(entries.data))
             config[group + "." + name + ".enabled"] = false;
       }
-      const policy = {
-        type: "workspaceWrite",
-        writableRoots: [cwd],
-        networkAccess: false,
-        excludeTmpdirEnvVar: true,
-        excludeSlashTmp: true,
-      };
+      const policy = planning
+        ? { type: "readOnly", networkAccess: false }
+        : {
+            type: "workspaceWrite",
+            writableRoots: [cwd],
+            networkAccess: false,
+            excludeTmpdirEnvVar: true,
+            excludeSlashTmp: true,
+          };
       const probe = await rpc(
         "command/exec",
         {
@@ -394,22 +478,29 @@ export class LocalCodex implements CodexAppServerAdapter {
         {
           cwd,
           approvalPolicy: "never",
-          sandbox: "workspace-write",
+          sandbox: planning ? "read-only" : "workspace-write",
           ...(model ? { model } : {}),
           config,
-          developerInstructions:
-            "Implement the approved local task in this worktree. Use only local file and command tools. Do not merge, deploy, commit, install dependencies or access remote services.",
+          developerInstructions: planning
+            ? "Design a small dependency graph using only the provided scope. Return the requested structured plan immediately. Do not use tools or inspect files."
+            : "Implement the approved local task in this worktree. Use only local file and command tools. Do not merge, deploy, commit, install dependencies or access remote services.",
         },
         z.object({
           thread: z.object({ id: identifier }),
           model: z.string().optional(),
           cwd: z.string(),
           approvalPolicy: z.literal("never"),
-          sandbox: z.object({
-            type: z.literal("workspaceWrite"),
-            networkAccess: z.literal(false),
-            writableRoots: z.array(z.string()),
-          }),
+          sandbox: planning
+            ? z.object({
+                type: z.literal("readOnly"),
+                networkAccess: z.literal(false).optional(),
+                writableRoots: z.array(z.string()).default([]),
+              })
+            : z.object({
+                type: z.literal("workspaceWrite"),
+                networkAccess: z.literal(false),
+                writableRoots: z.array(z.string()),
+              }),
         }),
       );
       if (
@@ -458,6 +549,7 @@ export class LocalCodex implements CodexAppServerAdapter {
           cwd,
           approvalPolicy: "never",
           sandboxPolicy: policy,
+          ...(planning ? { outputSchema: plannerSchema } : {}),
           effort,
           input: [
             {
@@ -495,6 +587,7 @@ export class LocalCodex implements CodexAppServerAdapter {
       activity("Codex turn started");
       await finished.promise;
       signal.throwIfAborted();
+      if (planning) return planText;
       if (task.execution?.testFile) {
         update({ status: "verifying" });
         sink.emit(task.id, {

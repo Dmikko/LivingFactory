@@ -47,7 +47,7 @@ export function ExecutionDetails({
           <Criteria run={run} />
         </section>
       )}
-      {run.status === "pending" && (
+      {!task.goal && run.status === "pending" && (
         <>
           <p>
             Start Codex in a new local worktree using your signed-in account.
@@ -71,7 +71,14 @@ export function ExecutionDetails({
           Cancel run
         </button>
       )}
-      {["interrupted", "timed_out", "failed"].includes(run.status) &&
+      {task.goal && (
+        <p>
+          Authorized by goal plan {task.goal.revision.slice(0, 12)} ·{" "}
+          {task.goal.key}
+        </p>
+      )}
+      {!task.goal &&
+        ["interrupted", "timed_out", "failed"].includes(run.status) &&
         execution.runs.filter(
           (r) => r.followUp?.revision === run.followUp?.revision,
         ).length <= (task.execution?.retryLimit ?? 1) && (
@@ -204,7 +211,7 @@ export function ExecutionDetails({
             <CodeReview
               id={task.id}
               run={r}
-              latest={index === 0}
+              latest={!task.goal && index === 0}
               reviewChanged={reviewChanged}
             />
           )}

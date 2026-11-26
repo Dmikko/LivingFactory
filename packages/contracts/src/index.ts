@@ -232,7 +232,9 @@ export const liveInput = taskInput
       .optional(),
   })
   .strict();
+export * from "./goals.ts";
 export interface Task {
+  goal?: { id: string; revision: string; key: string };
   execution?: {
     retryLimit?: number;
     instructions: string;

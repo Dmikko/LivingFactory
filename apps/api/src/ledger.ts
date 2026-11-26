@@ -35,7 +35,14 @@ export class Ledger {
             "utf8",
           ),
         );
-      else if (version !== 3)
+      if (Number(version) >= 0 && Number(version) <= 3)
+        this.db.exec(
+          readFileSync(
+            new URL("../migrations/004-goals.sql", import.meta.url),
+            "utf8",
+          ),
+        );
+      else if (version !== 4)
         throw new Error("Unsupported factory database version");
       this.db.exec("COMMIT");
     } catch (error) {

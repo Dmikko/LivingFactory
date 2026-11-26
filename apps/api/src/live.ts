@@ -129,9 +129,16 @@ export class LiveFactory {
       payload: { agentId: id, status },
     });
   }
-  async create(input: z.infer<typeof liveInput>) {
+  planning = false;
+  get occupied() {
+    return Boolean(this.active || this.planning);
+  }
+  async create(
+    input: z.infer<typeof liveInput>,
+    scoped?: { id: string; base: string; goal: NonNullable<Task["goal"]> },
+  ) {
     const data = liveInput.parse(input),
-      base = await baseCommit(this.repo);
+      base = scoped?.base ?? (await baseCommit(this.repo));
     const run: Execution = {
       id: randomUUID(),
       status: "pending",
@@ -144,7 +151,8 @@ export class LiveFactory {
       files: [],
     };
     const t: Task = {
-      id: "LIVE-" + randomUUID(),
+      id: scoped?.id ?? "LIVE-" + randomUUID(),
+      ...(scoped ? { goal: scoped.goal } : {}),
       title: data.title,
       created: run.requested,
       status: "blocked",
@@ -160,13 +168,19 @@ export class LiveFactory {
     };
     this.state.tasks.push(t);
     this.append(t, { type: "task.created", payload: { title: t.title } });
-    this.append(t, {
-      type: "approval.required",
-      payload: {
-        agentId: t.island,
-        reason: "Review the scope and approve local Codex execution.",
-      },
-    });
+    if (t.goal)
+      this.activity(
+        t,
+        "Queued under approved goal plan " + t.goal.revision.slice(0, 12),
+      );
+    else
+      this.append(t, {
+        type: "approval.required",
+        payload: {
+          agentId: t.island,
+          reason: "Review the scope and approve local Codex execution.",
+        },
+      });
     this.notify();
     return t;
   }
@@ -223,13 +237,20 @@ export class LiveFactory {
       task,
       "Changes requested on " + request.revision.slice(0, 12),
     );
-    this.append(task, {
-      type: "approval.required",
-      payload: {
-        agentId: task.island,
-        reason: "Review feedback and approve a separate follow-up workspace.",
-      },
-    });
+    if (task.goal)
+      this.activity(
+        task,
+        "Repair queued under approved goal plan " +
+          task.goal.revision.slice(0, 12),
+      );
+    else
+      this.append(task, {
+        type: "approval.required",
+        payload: {
+          agentId: task.island,
+          reason: "Review feedback and approve a separate follow-up workspace.",
+        },
+      });
     this.notify(request.revision);
     return child;
   }
@@ -268,10 +289,10 @@ export class LiveFactory {
     });
     this.notify();
   }
-  approve(id: string, runId: string) {
+  approve(id: string, runId: string, deadline?: number) {
     const t = this.task(id),
       run = this.current(t);
-    if (this.active || run.status !== "pending" || run.id !== runId)
+    if (this.occupied || run.status !== "pending" || run.id !== runId)
       throw new Conflict(
         "This run is no longer pending or another live run is active.",
       );
@@ -281,10 +302,15 @@ export class LiveFactory {
       decided: new Date().toISOString(),
     });
     t.status = "queued";
-    this.activity(t, "Start approved · preparing isolated worktree");
+    this.activity(
+      t,
+      t.goal
+        ? "Dispatched under goal plan " + t.goal.revision.slice(0, 12)
+        : "Start approved · preparing isolated worktree",
+    );
     this.notify();
     const controller = new AbortController();
-    const done = this.execute(t, controller).finally(() => {
+    const done = this.execute(t, controller, deadline).finally(() => {
       this.active = undefined;
     });
     this.active = { id, controller, done };
@@ -327,12 +353,15 @@ export class LiveFactory {
     }
     this.notify();
   }
-  private async execute(t: Task, ctl: AbortController) {
+  private async execute(t: Task, ctl: AbortController, deadline?: number) {
     const run = this.current(t),
       signal = ctl.signal;
     const timer = setTimeout(
       () => ctl.abort("timed_out"),
-      this.policy.maxWallSecondsPerTask * 1000,
+      Math.min(
+        this.policy.maxWallSecondsPerTask * 1000,
+        deadline === undefined ? Infinity : Math.max(1, deadline - Date.now()),
+      ),
     );
     let outcome: RunStatus = "completed",
       message: string | undefined;

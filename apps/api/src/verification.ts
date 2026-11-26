@@ -34,6 +34,8 @@ export async function verifyIntegration(
   run: Execution,
   record: (check: Check) => void,
   head: string,
+  sourceRef = "HEAD",
+  previousTests: string[] = [],
 ) {
   const receipt = await mkdtemp(join(tmpdir(), "living-factory-verification-"));
   const bundle = join(receipt, "source.bundle");
@@ -41,7 +43,7 @@ export async function verifyIntegration(
     name = "Prepare isolated verifier",
     completed = false;
   try {
-    await plumbing(cwd, ["bundle", "create", bundle, "HEAD"]);
+    await plumbing(cwd, ["bundle", "create", bundle, sourceRef]);
     if ((await stat(bundle)).size > 128 * 1024 * 1024)
       throw Error("Git bundle exceeds the verification limit.");
     await chmod(bundle, 0o644);
@@ -104,6 +106,9 @@ export async function verifyIntegration(
     const steps: [string, string[]][] = [];
     if (run.verification)
       steps.push(["Agent test", ["node", "--test", run.verification.file]]);
+    for (const test of new Set(previousTests))
+      if (test !== run.verification?.file)
+        steps.push(["Predecessor test " + test, ["node", "--test", test]]);
     for (const [i, c] of (run.followUp?.criteria ?? []).entries())
       if (c.kind === "example")
         steps.push([

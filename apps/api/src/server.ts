@@ -1,3 +1,5 @@
+import { Goals } from "./goals.ts";
+import { goalInput } from "@factory/contracts";
 import Fastify from "fastify";
 import { Reviews } from "./reviews.ts";
 import { retainRevision, revisionList } from "./revision.ts";
@@ -137,10 +139,59 @@ export function api(
     });
   subscribe("/api/events", factory);
   let reviews: Reviews | undefined;
+  let goals: Goals | undefined;
   if (durable) {
     const { live, ledger } = durable;
     const review = new Reviews(ledger, live.repo);
     reviews = review;
+    const scheduler = new Goals(ledger, live);
+    goals = scheduler;
+    scheduler.start();
+    const managed = (id: string) => {
+      if (live.state.tasks.find((t) => t.id === id)?.goal)
+        throw new Conflict(
+          "This task is authorized through its goal. Use the goal controls.",
+        );
+    };
+    app.get("/api/live/goals", async () => scheduler.list());
+    app.post("/api/live/goals", { bodyLimit: 8192 }, async (req, reply) => {
+      const input = goalInput.safeParse(req.body);
+      if (!input.success)
+        return reply
+          .code(400)
+          .send({
+            error:
+              "Enter the objective, scope, exact allowed paths, acceptance criteria and valid budgets.",
+          });
+      return reply.code(201).send(await scheduler.create(input.data));
+    });
+    app.get<{ Params: { id: string } }>(
+      "/api/live/goals/:id/diff",
+      async (req) => scheduler.diff(req.params.id),
+    );
+    app.post<{ Params: { id: string; action: string } }>(
+      "/api/live/goals/:id/:action",
+      async (req, reply) => {
+        const input = z
+          .object({
+            revision: z.string().max(64),
+            feedback: z.string().max(600).optional(),
+          })
+          .strict()
+          .safeParse(req.body);
+        if (!input.success)
+          return reply
+            .code(400)
+            .send({ error: "Select the exact plan revision." });
+        return scheduler.command(
+          req.params.id,
+          req.params.action,
+          input.data.revision,
+          input.data.feedback,
+        );
+      },
+    );
+
     const endpoint = "/api/live/tasks/:id/runs/:runId/review";
     const lookup = (params: { id: string; runId: string }) => {
       const run = live.state.tasks
@@ -189,6 +240,7 @@ export function api(
       endpoint + "/feedback",
       { bodyLimit: 32768 },
       async (req, reply) => {
+        managed(req.params.id);
         const input = feedbackInput.safeParse(req.body);
         if (!input.success)
           return reply
@@ -240,6 +292,7 @@ export function api(
       return review.compare(req.params.id, query.data.from, query.data.to);
     });
     app.post<{ Params: Params }>(endpoint, async (req, reply) => {
+      managed(req.params.id);
       const body = z
         .object({
           revision: z.string().regex(/^[0-9a-f]{64}$/),
@@ -259,12 +312,10 @@ export function api(
       const run = lookup(req.params),
         { action, revision } = body.data;
       if (action === "changes_requested")
-        return reply
-          .code(400)
-          .send({
-            error:
-              "Submit feedback and acceptance criteria through the feedback editor.",
-          });
+        return reply.code(400).send({
+          error:
+            "Submit feedback and acceptance criteria through the feedback editor.",
+        });
       return action === "integrate"
         ? review.integrate(run, revision)
         : review.decide(run, revision, action);
@@ -296,6 +347,7 @@ export function api(
       async (req, reply) => {
         const { id, action } = req.params;
         try {
+          if (action !== "cancel") managed(id);
           if (action === "approve") {
             const data = z.object({ runId: z.uuid() }).safeParse(req.body);
             if (!data.success)
@@ -333,6 +385,7 @@ export function api(
   app.addHook("preClose", async () => {
     clearInterval(timer);
     for (const stream of streams) stream.end();
+    await goals?.close();
     await durable?.live.close();
     await reviews?.close();
     durable?.ledger.db.close();
