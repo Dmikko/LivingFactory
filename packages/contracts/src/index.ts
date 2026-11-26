@@ -134,7 +134,56 @@ export interface ReviewHistory {
     detail: string;
   }[];
 }
+const scalar = z.union([
+  z.string().max(250),
+  z.number().finite(),
+  z.boolean(),
+  z.null(),
+]);
+const description = z.string().trim().min(1).max(400);
+export const criterionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("human"), description }).strict(),
+  z
+    .object({
+      kind: z.literal("example"),
+      description,
+      module: z
+        .string()
+        .max(180)
+        .regex(/^(?:[A-Za-z0-9_-]+\/)*[\w-]+\.mjs$/),
+      name: z
+        .string()
+        .max(80)
+        .regex(/^[A-Za-z_$][\w$]*$/),
+      input: scalar,
+      expected: scalar,
+    })
+    .strict(),
+]);
+export const feedbackInput = z
+  .object({
+    revision: z.string().regex(/^[a-f0-9]{64}$/),
+    feedback: z.string().trim().min(1).max(1600),
+    criteria: z.array(criterionSchema).min(1).max(4),
+  })
+  .strict();
+export type Criterion = z.infer<typeof criterionSchema>;
+export type Feedback = z.infer<typeof feedbackInput>;
+export interface RevisionEntry {
+  revision: string;
+  runId: string;
+  parent: string | null;
+  commit: string;
+  created: string;
+}
 export interface Execution {
+  revisionId?: string;
+  followUp?: Feedback & {
+    parentRunId: string;
+    sourceCommit: string;
+    depth: number;
+  };
+  criterionResults?: ("passed" | "failed" | "human")[];
   profile?: "local" | "small" | "architecture";
   budgetPolicy?: "warn" | "cancel";
   softPercent?: number;
@@ -234,6 +283,7 @@ export interface CodexAppServerAdapter {
           | "turnId"
           | "totalTokens"
           | "verification"
+          | "criterionResults"
           | "status"
           | "model"
           | "effort"

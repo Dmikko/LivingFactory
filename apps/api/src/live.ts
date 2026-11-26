@@ -14,6 +14,8 @@ import type {
 import { Ledger } from "./ledger.ts";
 import { LocalCodex } from "./codex.ts";
 import { baseCommit, changedFiles, checkout, worktreeFor } from "./worktree.ts";
+import { snapshot, retainRevision } from "./revision.ts";
+import type { Feedback } from "@factory/contracts";
 import { RingStore } from "./factory.ts";
 
 const budget = z.object({
@@ -83,9 +85,9 @@ export class LiveFactory {
     if (!t) throw new Conflict("Live task does not exist.");
     return t;
   }
-  private notify() {
+  private notify(feedbackRevision?: string) {
     this.state.events = this.store.after(0);
-    this.ledger.save(this.state);
+    this.ledger.save(this.state, feedbackRevision);
     for (const f of this.listeners) f();
   }
   private append(t: Task, input: EventInput) {
@@ -168,13 +170,77 @@ export class LiveFactory {
     this.notify();
     return t;
   }
+  followUp(
+    id: string,
+    parent: Execution,
+    request: Feedback,
+    sourceCommit: string,
+  ) {
+    const task = this.task(id),
+      runs = task.execution!.runs;
+    const previous = runs.find(
+      (r) => r.followUp?.revision === request.revision,
+    );
+    if (previous) {
+      if (
+        previous.followUp?.feedback !== request.feedback ||
+        JSON.stringify(previous.followUp.criteria) !==
+          JSON.stringify(request.criteria)
+      )
+        throw new Conflict("Feedback was already submitted for this revision.");
+      return previous;
+    }
+    if (
+      this.current(task) !== parent ||
+      !["completed", "failed"].includes(parent.status)
+    )
+      throw new Conflict(
+        "Only the latest finished attempt can receive feedback.",
+      );
+    const depth = (parent.followUp?.depth ?? 0) + 1;
+    if (depth > 3)
+      throw new Conflict(
+        "The limit of three follow-up revisions has been reached.",
+      );
+    const child: Execution = {
+      id: randomUUID(),
+      status: "pending",
+      requested: new Date().toISOString(),
+      files: [],
+      base: parent.base,
+      tokenLimit: parent.tokenLimit,
+      budgetPolicy: parent.budgetPolicy,
+      profile: parent.profile,
+      softPercent: parent.softPercent,
+      followUp: { ...request, parentRunId: parent.id, sourceCommit, depth },
+    };
+    parent.revisionId ??= request.revision;
+    runs.push(child);
+    task.status = "blocked";
+    task.progress = 0;
+    task.island = "development";
+    this.activity(
+      task,
+      "Changes requested on " + request.revision.slice(0, 12),
+    );
+    this.append(task, {
+      type: "approval.required",
+      payload: {
+        agentId: task.island,
+        reason: "Review feedback and approve a separate follow-up workspace.",
+      },
+    });
+    this.notify(request.revision);
+    return child;
+  }
   retry(id: string, tokenLimit = this.policy.maxTotalTokensPerTask) {
     const t = this.task(id),
       runs = t.execution!.runs,
       previous = this.current(t);
     if (
       !["failed", "timed_out", "interrupted"].includes(previous.status) ||
-      runs.length > this.policy.maxRetriesPerTask
+      runs.filter((r) => r.followUp?.revision === previous.followUp?.revision)
+        .length > this.policy.maxRetriesPerTask
     )
       throw new Conflict("No further retry is available.");
     runs.push({
@@ -184,6 +250,7 @@ export class LiveFactory {
       profile: previous.profile,
       budgetPolicy: previous.budgetPolicy,
       softPercent: previous.softPercent,
+      followUp: previous.followUp,
       base: previous.base,
       requested: new Date().toISOString(),
       files: [],
@@ -270,7 +337,12 @@ export class LiveFactory {
     let outcome: RunStatus = "completed",
       message: string | undefined;
     try {
-      await checkout(this.repo, run.id, run.base, signal);
+      await checkout(
+        this.repo,
+        run.id,
+        run.followUp?.sourceCommit ?? run.base,
+        signal,
+      );
       this.emit(t.id, {
         type: "run.activity",
         payload: { agentId: t.island, detail: "Isolated Git worktree ready" },
@@ -328,7 +400,6 @@ export class LiveFactory {
           ? error.message.slice(0, 350)
           : "Local execution setup failed. Check Git, sandbox policy and Codex configuration.";
     } finally {
-      clearTimeout(timer);
       try {
         if (run.worktree && existsSync(run.worktree))
           run.files = await changedFiles(run.worktree, run.base);
@@ -336,6 +407,26 @@ export class LiveFactory {
         if (outcome === "completed") outcome = "failed";
         message = (message ?? "") + " Unable to collect worktree changes.";
       }
+      if (
+        !signal.aborted &&
+        run.worktree &&
+        ["completed", "failed"].includes(outcome) &&
+        run.files.length
+      ) {
+        try {
+          const s = await snapshot(this.repo, run);
+          if (s.eligible) {
+            await retainRevision(this.ledger, this.repo, t.id, run, s);
+            run.revisionId = s.revision;
+          }
+        } catch {
+          if (outcome === "completed") outcome = "failed";
+          message =
+            (message ?? "") +
+            " Could not retain the immutable output revision.";
+        }
+      }
+      clearTimeout(timer);
       if (signal.aborted) {
         const reason = signal.reason;
         if (reason === "budget") {
@@ -352,6 +443,7 @@ export class LiveFactory {
           message = "Run cancelled by the user.";
         }
       }
+
       this.finish(t, outcome, message);
     }
   }

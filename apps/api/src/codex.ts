@@ -1,3 +1,4 @@
+import { exampleCommand, examplePassed } from "./criteria.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { resolve, dirname, join } from "node:path";
@@ -71,6 +72,9 @@ export class LocalCodex implements CodexAppServerAdapter {
   ) {
     signal.throwIfAborted();
     const run = task.execution!.runs.at(-1)!;
+    const parent = task.execution!.runs.find(
+      (r) => r.id === run.followUp?.parentRunId,
+    );
     const model =
       run.profile === "architecture"
         ? "gpt-6.2-astra"
@@ -458,7 +462,29 @@ export class LocalCodex implements CodexAppServerAdapter {
           input: [
             {
               type: "text",
-              text: task.title + "\n\n" + task.execution!.instructions,
+              text: [
+                task.title,
+                task.execution!.instructions,
+                ...(run.followUp
+                  ? [
+                      "The workspace starts at the previous revision " +
+                        run.followUp.revision +
+                        ". Retain its working behavior.",
+                      "Requested modifications: " + run.followUp.feedback,
+                      "Acceptance criteria: " +
+                        JSON.stringify(run.followUp.criteria),
+                      "Previous verification: " +
+                        JSON.stringify(parent?.verification ?? null),
+                      "Previous failure: " + (parent?.error ?? "None recorded"),
+                      "Previous failed criteria: " +
+                        JSON.stringify(
+                          parent?.followUp?.criteria.filter(
+                            (_, i) => parent.criterionResults?.[i] === "failed",
+                          ) ?? [],
+                        ),
+                    ]
+                  : []),
+              ].join("\n\n"),
             },
           ],
         },
@@ -515,6 +541,36 @@ export class LocalCodex implements CodexAppServerAdapter {
           type: "test.passed",
           payload: { agentId: "quality" },
         });
+      }
+      if (run.followUp) {
+        const results: NonNullable<Execution["criterionResults"]> = [];
+        for (const criterion of run.followUp.criteria) {
+          signal.throwIfAborted();
+          if (criterion.kind === "human") results.push("human");
+          else {
+            const receipt = await rpc(
+              "command/exec",
+              {
+                cwd,
+                sandboxPolicy: policy,
+                command: [process.execPath, ...exampleCommand(criterion)],
+                timeoutMs: 15000,
+                outputBytesCap: 4096,
+              },
+              z.object({ exitCode: z.number(), stdout: z.string() }),
+            );
+            results.push(
+              receipt.exitCode === 0 && examplePassed(receipt.stdout)
+                ? "passed"
+                : "failed",
+            );
+          }
+          update({ criterionResults: [...results] });
+        }
+        if (results.includes("failed"))
+          throw new Error(
+            "An operator acceptance example failed. Inspect its expected value in the revision details.",
+          );
       }
     } finally {
       signal.removeEventListener("abort", abort);

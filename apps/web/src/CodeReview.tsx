@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import "./review.css";
+import { FeedbackEditor } from "./RevisionFeedback";
 import type {
   Execution,
   ReviewHistory,
   ReviewSnapshot,
 } from "@factory/contracts";
 
-function Diff({ patch }: { patch: string }) {
+export function Diff({ patch }: { patch: string }) {
   let old = 0,
     next = 0,
     hunk = false;
@@ -51,7 +52,17 @@ function Diff({ patch }: { patch: string }) {
     </div>
   );
 }
-export function CodeReview({ id, run }: { id: string; run: Execution }) {
+export function CodeReview({
+  id,
+  run,
+  latest,
+  reviewChanged,
+}: {
+  id: string;
+  run: Execution;
+  latest: boolean;
+  reviewChanged: () => void;
+}) {
   const url =
     "/api/live/tasks/" +
     encodeURIComponent(id) +
@@ -61,17 +72,25 @@ export function CodeReview({ id, run }: { id: string; run: Execution }) {
   const [opened, setOpen] = useState(false),
     [snap, setSnap] = useState<ReviewSnapshot>(),
     [history, setHistory] = useState<ReviewHistory>(),
+    [editor, setEditor] = useState(false),
     [file, setFile] = useState(0),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
+    [currentView, setCurrentView] = useState(false),
     [refresh, reload] = useState(0);
+  const reviewStatus = history?.records
+    .map((r) => r.revision + " " + r.status)
+    .join("|");
+  useEffect(() => {
+    if (reviewStatus) reviewChanged();
+  }, [reviewStatus, reviewChanged]);
   const active = history?.records.some((r) => r.status === "integrating");
   useEffect(() => {
     if (!opened) return;
     const ctrl = new AbortController();
     async function read() {
       try {
-        const res = await fetch(url + (refresh ? "?current=1" : ""), {
+        const res = await fetch(url + (currentView ? "?current=1" : ""), {
           signal: ctrl.signal,
         });
         const data = await res.json();
@@ -85,7 +104,7 @@ export function CodeReview({ id, run }: { id: string; run: Execution }) {
     }
     void read();
     return () => ctrl.abort();
-  }, [opened, url, refresh]);
+  }, [opened, url, refresh, currentView]);
   useEffect(() => {
     if (!opened) return;
     const ctrl = new AbortController();
@@ -168,7 +187,11 @@ export function CodeReview({ id, run }: { id: string; run: Execution }) {
             <button
               className="btn primary"
               disabled={
-                locked || !snap.eligible || entry?.status === "approved"
+                locked ||
+                !latest ||
+                run.status !== "completed" ||
+                !snap.eligible ||
+                entry?.status === "approved"
               }
               onClick={() => decide("approved")}
             >
@@ -176,8 +199,14 @@ export function CodeReview({ id, run }: { id: string; run: Execution }) {
             </button>
             <button
               className="btn"
-              disabled={locked}
-              onClick={() => decide("changes_requested")}
+              disabled={
+                busy ||
+                active ||
+                !latest ||
+                !snap.eligible ||
+                (run.followUp?.depth ?? 0) >= 3
+              }
+              onClick={() => setEditor(true)}
             >
               Request changes
             </button>
@@ -188,7 +217,7 @@ export function CodeReview({ id, run }: { id: string; run: Execution }) {
             >
               Reject
             </button>
-            {entry?.status === "approved" && (
+            {entry?.status === "approved" && latest && (
               <button
                 className="btn primary"
                 disabled={busy || active}
@@ -198,6 +227,18 @@ export function CodeReview({ id, run }: { id: string; run: Execution }) {
               </button>
             )}
           </div>
+          {editor && (
+            <FeedbackEditor
+              url={url}
+              snapshot={snap}
+              close={() => setEditor(false)}
+              done={() => {
+                setEditor(false);
+                reload((v) => v + 1);
+                document.getElementById("execution-summary")?.scrollIntoView();
+              }}
+            />
+          )}
         </>
       )}
       <button
@@ -205,6 +246,7 @@ export function CodeReview({ id, run }: { id: string; run: Execution }) {
         disabled={busy || active}
         onClick={() => {
           setError("");
+          setCurrentView(true);
           setSnap(undefined);
           reload((v) => v + 1);
         }}

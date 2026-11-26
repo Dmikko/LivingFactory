@@ -54,3 +54,13 @@ Explicit integration snapshots the source again, merges immutable trees using Gi
 The verifier clones a read-only Git bundle inside a disposable Linux container with private loopback, no outbound network, no host ports, no Docker socket and no credential mounts. The server requires a locally built verifier image. Approved project code and tests run as a non-root user with CPU, memory, process and time limits. Stage failures retain a bounded local diagnostic log. The agent runner still uses the Codex App Server sandbox.
 
 Each new execution starts a fresh Codex thread. The adapter replaces per-run totals from cumulative App Server notifications and ignores older totals. Cached input is a subset of input. Advisory warnings and optional cancellation act on reported usage, which can arrive after a threshold has been exceeded.
+
+## Feedback and follow-up runs
+
+SQLite migration 003 records each reviewable output with its task, run, parent revision, snapshot and Git commit. A private Git ref keeps the complete tree reachable. The task projection holds the original specification and per-attempt telemetry. The journal, review decisions and verification receipts are keyed to their original run or revision.
+
+Submitting feedback to `/review/feedback` records the request against the selected revision and creates a pending child in one SQLite transaction. Resubmitting the same feedback and criteria returns the existing child. Explicit start approval checks the pending run ID and checks out its parent's pinned commit in a new worktree. A fresh Codex thread receives the specification, requested edits, criteria and prior failure information. Each task permits three successive feedback generations. The retry policy applies independently to the attempts for each parent revision.
+
+An operator can supply up to four criteria per request. A machine-checkable example names a workspace module, export, scalar input and expected output. The runner executes the fixed assertion program inside its sandbox and the integration verifier repeats it on the approved commit. Descriptive criteria remain marked for human review. Failed attempts with a reviewable snapshot can receive feedback.
+
+The task's `/revisions` and `/revisions/compare` routes read retained revisions and compare Git trees. The review shows the cumulative deliverable against the task base. The comparison shows the changes between the two selected trees. A superseded attempt cannot acquire a new integration approval. Previously integrated commits keep their existing receipts.

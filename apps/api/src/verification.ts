@@ -1,3 +1,4 @@
+import { exampleCommand, examplePassed } from "./criteria.ts";
 import { execFile } from "node:child_process";
 import {
   chmod,
@@ -103,14 +104,25 @@ export async function verifyIntegration(
     const steps: [string, string[]][] = [];
     if (run.verification)
       steps.push(["Agent test", ["node", "--test", run.verification.file]]);
+    for (const [i, c] of (run.followUp?.criteria ?? []).entries())
+      if (c.kind === "example")
+        steps.push([
+          "Acceptance example " + (i + 1),
+          ["node", ...exampleCommand(c)],
+        ]);
     for (const check of ["typecheck", "lint", "test", "build", "test:e2e"])
       steps.push([check, ["npm", "run", check]]);
     for (const [label, args] of steps) {
       name = label;
-      await docker(
+      const receipt = await docker(
         ["exec", "--workdir", "/work/tree", container, ...args],
         180000,
       );
+      if (
+        label.startsWith("Acceptance example ") &&
+        !examplePassed(receipt.stdout)
+      )
+        throw Error("Acceptance assertion did not finish.");
       record({ name, exit: 0, detail: "Passed" });
     }
     name = "Verify checkout";

@@ -1,8 +1,9 @@
 import Fastify from "fastify";
 import { Reviews } from "./reviews.ts";
+import { retainRevision, revisionList } from "./revision.ts";
 import { ReviewError } from "./revision.ts";
 import { z } from "zod";
-import { liveInput, taskInput } from "@factory/contracts";
+import { feedbackInput, liveInput, taskInput } from "@factory/contracts";
 import { CapacityError, Factory } from "./factory.ts";
 
 import { Conflict, LiveFactory } from "./live.ts";
@@ -145,12 +146,16 @@ export function api(
       const run = live.state.tasks
         .find((t) => t.id === params.id)
         ?.execution?.runs.find((r) => r.id === params.runId);
-      if (!run || run.status !== "completed")
+      if (
+        !run ||
+        (run.status !== "completed" &&
+          !(run.status === "failed" && run.revisionId))
+      )
         throw new ReviewError("Completed Live run required.");
       return run;
     };
     app.setErrorHandler((e, _, reply) => {
-      if (e instanceof ReviewError)
+      if (e instanceof ReviewError || e instanceof Conflict)
         return reply.code(409).send({ error: e.message });
       return reply
         .code(
@@ -166,11 +171,74 @@ export function api(
     type Params = { id: string; runId: string };
     app.get<{ Params: Params; Querystring: { current?: string } }>(
       endpoint,
-      async (req) => review.open(lookup(req.params), req.query.current === "1"),
+      async (req) => {
+        const run = lookup(req.params),
+          s = await review.open(run, req.query.current === "1");
+        if (
+          s.eligible &&
+          (!run.revisionId || s.tree === (await review.open(run, false)).tree)
+        )
+          await retainRevision(ledger, live.repo, req.params.id, run, s);
+        return s;
+      },
     );
     app.get<{ Params: Params }>(endpoint + "/history", async (req) =>
       review.history(lookup(req.params).id),
     );
+    app.post<{ Params: Params }>(
+      endpoint + "/feedback",
+      { bodyLimit: 32768 },
+      async (req, reply) => {
+        const input = feedbackInput.safeParse(req.body);
+        if (!input.success)
+          return reply
+            .code(400)
+            .send({ error: "Enter feedback and valid acceptance criteria." });
+        const run = lookup(req.params);
+        const retained = ledger.db
+          .prepare(
+            "SELECT snapshot FROM revisions WHERE revision=? AND task_id=? AND run_id=?",
+          )
+          .get(input.data.revision, req.params.id, run.id);
+        const s = retained
+          ? (JSON.parse(
+              String(retained.snapshot),
+            ) as import("@factory/contracts").ReviewSnapshot)
+          : await review.open(run, false);
+        if (s.revision !== input.data.revision || !s.eligible)
+          throw new ReviewError(
+            "The feedback revision is stale or incomplete.",
+          );
+        const commit = await retainRevision(
+          ledger,
+          live.repo,
+          req.params.id,
+          run,
+          s,
+        );
+        review.canRequest(run);
+        return live.followUp(req.params.id, run, input.data, commit);
+      },
+    );
+    app.get<{ Params: { id: string } }>(
+      "/api/live/tasks/:id/revisions",
+      (req) => Promise.resolve(revisionList(ledger, req.params.id)),
+    );
+    app.get<{
+      Params: { id: string };
+      Querystring: { from: string; to: string };
+    }>("/api/live/tasks/:id/revisions/compare", async (req, reply) => {
+      const query = z
+        .object({
+          from: z.string().regex(/^[a-f0-9]{64}$/),
+          to: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .strict()
+        .safeParse(req.query);
+      if (!query.success)
+        return reply.code(400).send({ error: "Select two revision IDs." });
+      return review.compare(req.params.id, query.data.from, query.data.to);
+    });
     app.post<{ Params: Params }>(endpoint, async (req, reply) => {
       const body = z
         .object({
@@ -190,6 +258,13 @@ export function api(
           .send({ error: "Choose a decision and a reviewed revision." });
       const run = lookup(req.params),
         { action, revision } = body.data;
+      if (action === "changes_requested")
+        return reply
+          .code(400)
+          .send({
+            error:
+              "Submit feedback and acceptance criteria through the feedback editor.",
+          });
       return action === "integrate"
         ? review.integrate(run, revision)
         : review.decide(run, revision, action);

@@ -28,7 +28,14 @@ export class Ledger {
             "utf8",
           ),
         );
-      else if (version !== 2)
+      if (version === 0 || version === 1 || version === 2)
+        this.db.exec(
+          readFileSync(
+            new URL("../migrations/003-revisions.sql", import.meta.url),
+            "utf8",
+          ),
+        );
+      else if (version !== 3)
         throw new Error("Unsupported factory database version");
       this.db.exec("COMMIT");
     } catch (error) {
@@ -54,9 +61,38 @@ export class Ledger {
       .all(mode, taskId, before)
       .map((r) => JSON.parse(String(r.envelope)) as FactoryEvent);
   }
-  save(state: FactoryState) {
+  save(state: FactoryState, feedbackRevision?: string) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      if (feedbackRevision) {
+        const row = this.db
+          .prepare("SELECT run_id,snapshot FROM revisions WHERE revision=?")
+          .get(feedbackRevision);
+        if (!row) throw Error("Parent revision is missing.");
+        const s = JSON.parse(
+          String(row.snapshot),
+        ) as import("@factory/contracts").ReviewSnapshot;
+        this.db
+          .prepare(
+            "INSERT OR IGNORE INTO reviews(run_id,revision,status,base,target,tree) VALUES(?,?,'changes_requested',?,?,?)",
+          )
+          .run(String(row.run_id), s.revision, s.base, s.target, s.tree);
+        this.db
+          .prepare(
+            "UPDATE reviews SET status='changes_requested' WHERE run_id=? AND revision=? AND commit_id IS NULL",
+          )
+          .run(String(row.run_id), s.revision);
+        this.db
+          .prepare(
+            "INSERT INTO review_audit(run_id,revision,status,occurred,detail) VALUES(?,?, 'changes_requested',?,?)",
+          )
+          .run(
+            String(row.run_id),
+            s.revision,
+            new Date().toISOString(),
+            "Feedback recorded and follow-up start approval requested.",
+          );
+      }
       const last = Number(
         this.db
           .prepare("SELECT MAX(sequence) AS seq FROM events WHERE mode=?")

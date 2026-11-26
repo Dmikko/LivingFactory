@@ -1,5 +1,7 @@
 import type { Task } from "@factory/contracts";
-import { useState } from "react";
+import { useReducer, useState } from "react";
+import { RevisionComparison } from "./RevisionComparison";
+import { Criteria } from "./RevisionFeedback";
 import { CodeReview } from "./CodeReview";
 export function ExecutionDetails({
   task,
@@ -10,11 +12,15 @@ export function ExecutionDetails({
   disabled: boolean;
   action: (action: string, body: unknown) => void;
 }) {
+  const [reviewVersion, reviewChanged] = useReducer(
+    (version: number) => version + 1,
+    0,
+  );
   const execution = task.execution!;
   const run = execution.runs.at(-1)!;
   const [tokenLimit, setTokenLimit] = useState(run.tokenLimit ?? 32000);
   return (
-    <section className="execution">
+    <section className="execution" id="execution-summary">
       <p>{execution.instructions}</p>
       <h3>Execution</h3>
       <dl>
@@ -31,6 +37,16 @@ export function ExecutionDetails({
             : "No verification command selected"}
         </dd>
       </dl>
+      {run.followUp && (
+        <section>
+          <h3>Follow-up {run.followUp.depth}</h3>
+          <p>
+            From revision {run.followUp.revision.slice(0, 12)} · source commit{" "}
+            {run.followUp.sourceCommit.slice(0, 12)}
+          </p>
+          <Criteria run={run} />
+        </section>
+      )}
       {run.status === "pending" && (
         <>
           <p>
@@ -42,7 +58,7 @@ export function ExecutionDetails({
             disabled={disabled}
             onClick={() => action("approve", { runId: run.id })}
           >
-            Approve start
+            {run.followUp ? "Approve follow-up" : "Approve start"}
           </button>
         </>
       )}
@@ -56,7 +72,9 @@ export function ExecutionDetails({
         </button>
       )}
       {["interrupted", "timed_out", "failed"].includes(run.status) &&
-        execution.runs.length <= (task.execution?.retryLimit ?? 1) && (
+        execution.runs.filter(
+          (r) => r.followUp?.revision === run.followUp?.revision,
+        ).length <= (task.execution?.retryLimit ?? 1) && (
           <>
             <label>
               Retry token threshold
@@ -77,8 +95,9 @@ export function ExecutionDetails({
             </button>
           </>
         )}
+      <RevisionComparison task={task} reviewVersion={reviewVersion} />
       {execution.runs.toReversed().map((r, index) => (
-        <div key={r.id}>
+        <div key={r.id} id={"attempt-" + r.id}>
           <h3>Attempt {execution.runs.length - index}</h3>
           <dl>
             <dt>Run ID</dt>
@@ -179,7 +198,16 @@ export function ExecutionDetails({
               </>
             )}
           </dl>
-          {r.status === "completed" && <CodeReview id={task.id} run={r} />}
+          {r.followUp && <Criteria run={r} />}
+          {(r.status === "completed" ||
+            (r.status === "failed" && r.revisionId)) && (
+            <CodeReview
+              id={task.id}
+              run={r}
+              latest={index === 0}
+              reviewChanged={reviewChanged}
+            />
+          )}
         </div>
       ))}
     </section>

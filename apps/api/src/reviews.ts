@@ -68,6 +68,12 @@ export class Reviews {
     return snapshot(this.repo, run);
   }
   async open(run: Execution, current: boolean) {
+    if (!current && run.revisionId) {
+      const row = this.ledger.db
+        .prepare("SELECT snapshot FROM revisions WHERE run_id=? AND revision=?")
+        .get(run.id, run.revisionId);
+      if (row) return JSON.parse(String(row.snapshot)) as ReviewSnapshot;
+    }
     const row =
       !current &&
       this.ledger.db
@@ -87,12 +93,65 @@ export class Reviews {
       throw new ReviewError("Stored revision identity mismatch.");
     return reviewed;
   }
+  canRequest(run: Execution) {
+    if (this.jobs.has(run.id))
+      throw new ReviewError("Wait for the current integration to finish.");
+  }
+  private superseded(run: Execution) {
+    return this.ledger
+      .load("live")
+      ?.tasks.some((t) =>
+        t.execution?.runs.some((r) => r.followUp?.parentRunId === run.id),
+      );
+  }
+  async compare(taskId: string, left: string, right: string) {
+    const retained = (rev: string) => {
+      const row = this.ledger.db
+        .prepare(
+          "SELECT snapshot FROM revisions WHERE task_id=? AND revision=?",
+        )
+        .get(taskId, rev);
+      if (!row)
+        throw new ReviewError("Select two retained revisions from this task.");
+      return JSON.parse(String(row.snapshot)) as ReviewSnapshot;
+    };
+    const from = retained(left),
+      to = retained(right);
+    const files = (
+      await renderTree(this.repo, taskId, from.tree, from.tree, to.tree, {
+        ignoreLineEndings: true,
+      })
+    ).files;
+    const changed = new Set(files.flatMap((f) => [f.path, f.previous]));
+    const decision = (revision: string) =>
+      String(
+        this.ledger.db
+          .prepare("SELECT status FROM reviews WHERE revision=?")
+          .get(revision)?.status ?? "awaiting review",
+      );
+    return {
+      files,
+      inherited: to.files
+        .filter((f) => !changed.has(f.path))
+        .map((f) => f.path),
+      fromStatus: decision(left),
+      toStatus: decision(right),
+    };
+  }
   async decide(run: Execution, rev: string, decision: Decision) {
     const s = await this.snapshot(run);
     if (s.revision !== rev || (decision === "approved" && !s.eligible))
       throw new ReviewError(
         "The reviewed change is stale or incomplete. Reload the diff.",
       );
+    if (decision === "approved" && run.status !== "completed")
+      throw new ReviewError(
+        "Only a completed current revision can be approved.",
+      );
+    if (run.revisionId && (await this.open(run, false)).tree !== s.tree)
+      throw new ReviewError("Execution output changed after verification.");
+    if (decision === "approved" && this.superseded(run))
+      throw new ReviewError("Revision superseded by feedback.");
     const db = this.ledger.db;
     const prev = this.history(run.id).records.find((r) => r.revision === rev);
     if (
@@ -122,6 +181,8 @@ export class Reviews {
     const recheck =
       ["verification_failed", "interrupted"].includes(String(row.status)) &&
       typeof row.commit_id === "string";
+    if (!recheck && (run.status !== "completed" || this.superseded(run)))
+      throw new ReviewError("Superseded or unsuccessful revision.");
     if (this.jobs.size)
       throw new ReviewError("Another integration is running.");
     if (row.status !== "approved" && !recheck)
@@ -189,7 +250,11 @@ export class Reviews {
         "-m",
         message,
       ]).then((v) => v.trim());
-    const source = await commit(s.tree, [s.base], "Reviewed change " + rev);
+    const source = await commit(
+      s.tree,
+      [run.followUp?.sourceCommit ?? s.base],
+      "Reviewed change " + rev,
+    );
     const merged = (
       await plumbing(this.repo, [
         "merge-tree",
