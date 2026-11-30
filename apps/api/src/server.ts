@@ -1,3 +1,5 @@
+import { sameSecret } from "./gateway.ts";
+import { serviceLogger } from "./cloud-config.ts";
 import { Goals } from "./goals.ts";
 import { goalInput } from "@factory/contracts";
 import Fastify from "fastify";
@@ -14,10 +16,19 @@ export function api(
   factory = new Factory(),
   interval = 6500,
   durable?: { live: LiveFactory; ledger: Ledger },
+  privateToken?: string,
 ) {
-  const app = Fastify({ bodyLimit: 4096 });
+  const app = Fastify({
+    bodyLimit: 4096,
+    logger: privateToken ? serviceLogger : false,
+  });
   app.addHook("onRequest", async (req, reply) => {
-    if (
+    if (privateToken) {
+      if (
+        !sameSecret(req.headers.authorization ?? "", "Bearer " + privateToken)
+      )
+        return reply.code(401).send();
+    } else if (
       !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(req.headers.host ?? "")
     )
       return reply.code(403).send({ error: "Local access only." });
@@ -33,7 +44,8 @@ export function api(
     if (
       req.method === "POST" &&
       req.headers.origin &&
-      req.headers.origin !== "http://" + req.headers.host
+      req.headers.origin !==
+        (privateToken ? "http://localhost" : "http://" + req.headers.host)
     ) {
       return reply.code(403).send({
         error: "Open the factory in its local workspace to send commands.",
@@ -41,6 +53,10 @@ export function api(
     }
   });
   app.get("/api/health", async () => ({ ok: true, mode: "demo" }));
+  app.get("/api/ready", async () => {
+    durable?.ledger.db.prepare("SELECT 1 AS ok").get();
+    return { ready: true };
+  });
   app.get("/api/state", async () => factory.state);
   app.post("/api/tasks", async (req, reply) => {
     const input = taskInput.safeParse(req.body);
@@ -148,7 +164,10 @@ export function api(
     goals = scheduler;
     scheduler.start();
     const managed = (id: string) => {
-      if (live.state.tasks.find((t) => t.id === id)?.goal)
+      const task = live.state.tasks.find((t) => t.id === id);
+      if (task?.exam)
+        throw new Conflict("GitHub approval controls this exam task.");
+      if (task?.goal)
         throw new Conflict(
           "This task is authorized through its goal. Use the goal controls.",
         );
@@ -157,12 +176,10 @@ export function api(
     app.post("/api/live/goals", { bodyLimit: 8192 }, async (req, reply) => {
       const input = goalInput.safeParse(req.body);
       if (!input.success)
-        return reply
-          .code(400)
-          .send({
-            error:
-              "Enter the objective, scope, exact allowed paths, acceptance criteria and valid budgets.",
-          });
+        return reply.code(400).send({
+          error:
+            "Enter the objective, scope, exact allowed paths, acceptance criteria and valid budgets.",
+        });
       return reply.code(201).send(await scheduler.create(input.data));
     });
     app.get<{ Params: { id: string } }>(
@@ -347,7 +364,11 @@ export function api(
       async (req, reply) => {
         const { id, action } = req.params;
         try {
-          if (action !== "cancel") managed(id);
+          if (
+            action !== "cancel" ||
+            live.state.tasks.find((t) => t.id === id)?.exam
+          )
+            managed(id);
           if (action === "approve") {
             const data = z.object({ runId: z.uuid() }).safeParse(req.body);
             if (!data.success)

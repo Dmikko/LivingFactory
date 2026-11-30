@@ -4,9 +4,14 @@ import { dirname } from "node:path";
 import type { FactoryEvent, FactoryState } from "@factory/contracts";
 import { Factory } from "./factory.ts";
 
+import type { Store } from "./postgres.ts";
 export class Ledger {
-  readonly db: DatabaseSync;
-  constructor(file: string) {
+  readonly db: Store;
+  constructor(file: string | Store) {
+    if (typeof file !== "string") {
+      this.db = file;
+      return;
+    }
     if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
     try {
@@ -42,7 +47,14 @@ export class Ledger {
             "utf8",
           ),
         );
-      else if (version !== 4)
+      if (Number(version) >= 0 && Number(version) <= 4)
+        this.db.exec(
+          readFileSync(
+            new URL("../migrations/005-exam.sql", import.meta.url),
+            "utf8",
+          ),
+        );
+      else if (version !== 5)
         throw new Error("Unsupported factory database version");
       this.db.exec("COMMIT");
     } catch (error) {
@@ -63,7 +75,7 @@ export class Ledger {
   ) {
     return this.db
       .prepare(
-        "SELECT envelope FROM events WHERE mode=? AND task_id=? AND sequence<? ORDER BY sequence DESC LIMIT 256",
+        "SELECT envelope FROM events WHERE mode=? AND task_id=? AND sequence<CAST(? AS BIGINT) ORDER BY sequence DESC LIMIT 256",
       )
       .all(mode, taskId, before)
       .map((r) => JSON.parse(String(r.envelope)) as FactoryEvent);
@@ -81,7 +93,7 @@ export class Ledger {
         ) as import("@factory/contracts").ReviewSnapshot;
         this.db
           .prepare(
-            "INSERT OR IGNORE INTO reviews(run_id,revision,status,base,target,tree) VALUES(?,?,'changes_requested',?,?,?)",
+            "INSERT INTO reviews(run_id,revision,status,base,target,tree) VALUES(?,?,'changes_requested',?,?,?) ON CONFLICT DO NOTHING",
           )
           .run(String(row.run_id), s.revision, s.base, s.target, s.tree);
         this.db
@@ -116,7 +128,9 @@ export class Ledger {
             JSON.stringify(e),
           );
       this.db
-        .prepare("INSERT OR REPLACE INTO snapshots VALUES(?,?)")
+        .prepare(
+          "INSERT INTO snapshots(mode,projection) VALUES(?,?) ON CONFLICT(mode) DO UPDATE SET projection=excluded.projection",
+        )
         .run(state.mode, JSON.stringify(state));
       this.db.exec("COMMIT");
     } catch (error) {

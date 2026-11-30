@@ -1,0 +1,756 @@
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { ReviewSnapshot, Task } from "@factory/contracts";
+import type { Issue, IssueEvent, Comment, GitHubExam } from "./github-exam.ts";
+import { Conflict, LiveFactory } from "./live.ts";
+import { Ledger } from "./ledger.ts";
+import { plumbing } from "./revision.ts";
+import { verifyIntegration, type Check } from "./verification.ts";
+
+export const states = [
+  "Ideas",
+  "Refining",
+  "Ready for approval",
+  "Approved",
+  "Building",
+  "Waiting for you",
+  "Stuck",
+  "Your QA",
+  "Done",
+] as const;
+type State = (typeof states)[number];
+const bounded = z.string().trim().min(1).max(450);
+export const specification = z
+  .object({
+    what: bounded,
+    why: bounded,
+    constraints: bounded,
+    acceptance: z.array(bounded).min(1).max(5),
+    paths: z
+      .array(
+        z
+          .string()
+          .max(150)
+          .regex(/^(?:[\w.-]+\/)*[\w-]+\.[\w.-]+$/)
+          .refine(
+            (p) =>
+              !p
+                .split("/")
+                .some((s) => s === ".." || s === "." || s === ".git"),
+          ),
+      )
+      .min(1)
+      .max(12),
+    testFile: z
+      .string()
+      .max(150)
+      .regex(/^(?:[\w-]+\/)*[\w-]+\.test\.[cm]?js$/),
+    questions: z.array(bounded).max(4),
+  })
+  .strict()
+  .refine((s) => s.paths.includes(s.testFile), "Node test must be in scope")
+  .refine(
+    (s) =>
+      [s.what, s.constraints, ...s.paths, ...s.acceptance].join(", ").length <=
+      1720,
+    "Specification exceeds the coding instruction budget.",
+  );
+type Spec = z.infer<typeof specification>;
+type Attempt = {
+  approval: string;
+  taskId: string;
+  base: string;
+  spec: Spec;
+  runId?: string;
+  revision?: string;
+  head?: string;
+  checks: Check[];
+  status:
+    "queued" | "running" | "question" | "stuck" | "verifying" | "verified";
+  detail?: string;
+  flagged?: boolean;
+  published?: boolean;
+  pr?: number;
+  answer?: string;
+  feedbackAfter?: string;
+  feedback?: string;
+  review?: { id: number; body: string; submitted_at: string };
+};
+type Case = {
+  id: string;
+  number: number;
+  attempts: Attempt[];
+  manual?: boolean;
+  claim?: { id: string; stamp: string; count: number; expires: number };
+  refinement?: { stamp: string; issueHash: string };
+};
+const fingerprint = (s: unknown) =>
+  createHash("sha256").update(JSON.stringify(s)).digest("hex");
+export function approvedByOwner(
+  issue: Issue,
+  events: IssueEvent[],
+  owner: number,
+) {
+  const edge = events.filter((e) => e.label?.name === "Approved").at(-1);
+  if (
+    issue.pull_request ||
+    issue.state !== "open" ||
+    issue.user.id !== owner ||
+    issue.user.type !== "User" ||
+    !issue.labels.some((l) => l.name === "Approved") ||
+    edge?.event !== "labeled" ||
+    edge.actor?.id !== owner ||
+    edge.actor.type !== "User"
+  )
+    throw new Conflict(
+      "An owner-authored issue and current human approval are required.",
+    );
+  return edge;
+}
+export const flagFiles = (files: ReviewSnapshot["files"]) =>
+  files.some((f) =>
+    [f.path, f.previous ?? ""].some(
+      (p) =>
+        p.startsWith(".github/") ||
+        ((/(^|\/)(tests?|__tests__)\//.test(p) || /\.(test|spec)\./.test(p)) &&
+          f.status !== "A"),
+    ),
+  );
+function publicNote(s: string) {
+  return s
+    .replace(
+      /(?:gh[pousr]_|sk-)[\w-]{12,}|-----BEGIN[^\n]+|Bearer\s+\S+/gi,
+      "[redacted]",
+    )
+    .replace(/@/g, "＠")
+    .slice(0, 1400);
+}
+type PR = {
+  number: number;
+  state: string;
+  merged_at: string | null;
+  html_url: string;
+  head: { sha: string; ref: string; repo: { full_name: string } | null };
+  base: { ref: string };
+};
+type ExamIssue = {
+  n: number;
+  i: Issue;
+  c: Case;
+  a?: Attempt;
+  has: (state: string) => boolean;
+};
+type RefinementInput = { stamp?: string; claimId?: string; spec?: unknown };
+type ExamReply = Record<string, unknown> & { stamp?: string; claimId?: string };
+export class Exam {
+  private ledger: Ledger;
+  private live: LiveFactory;
+  private gh: GitHubExam;
+  private verify: typeof verifyIntegration;
+  private busy = false;
+  private jobs = new Map<string, Promise<void>>();
+  constructor(
+    ledger: Ledger,
+    live: LiveFactory,
+    gh: GitHubExam,
+    verify = verifyIntegration,
+  ) {
+    this.ledger = ledger;
+    this.live = live;
+    this.gh = gh;
+    this.verify = verify;
+  }
+  private load(i: Issue): Case {
+    const row = this.ledger.db
+      .prepare("SELECT projection FROM exam_cases WHERE issue_id=?")
+      .get(String(i.id));
+    return row
+      ? JSON.parse(String(row.projection))
+      : { id: String(i.id), number: i.number, attempts: [] };
+  }
+  private save(c: Case) {
+    this.ledger.db
+      .prepare(
+        "INSERT INTO exam_cases(issue_id,projection) VALUES(?,?) ON CONFLICT(issue_id) DO UPDATE SET projection=excluded.projection",
+      )
+      .run(c.id, JSON.stringify(c));
+  }
+  private async label(i: Issue, from: State, to: Exclude<State, "Approved">) {
+    if (!i.labels.some((l) => l.name === from))
+      throw new Conflict("Issue state changed.");
+    await this.gh.request("/issues/" + i.number + "/labels", "POST", {
+      labels: [to],
+    });
+    for (const label of i.labels.filter(
+      (l) => states.includes(l.name as State) && l.name !== to,
+    )) {
+      await this.gh.request(
+        "/issues/" + i.number + "/labels/" + encodeURIComponent(label.name),
+        "DELETE",
+      );
+    }
+  }
+  private async owned(n: number) {
+    const i = await this.gh.issue(n);
+    if (i.user.id !== this.gh.operator || i.pull_request)
+      throw new Conflict("Issue is outside the exam policy.");
+    return i;
+  }
+  async list(phase: string) {
+    const labels: Record<string, State[]> = {
+      intake: ["Ideas", "Refining", "Ready for approval"],
+      dispatch: ["Approved"],
+      results: ["Building"],
+      qa: ["Building", "Your QA"],
+    };
+    if (!Object.hasOwn(labels, phase)) throw new Conflict("Unknown phase.");
+    const issues = new Map<number, Issue>();
+    for (const l of labels[phase])
+      for (const i of await this.gh.pages<Issue>(
+        "/issues?state=" +
+          (phase === "qa" || phase === "results" ? "all" : "open") +
+          "&labels=" +
+          encodeURIComponent(l),
+      ))
+        if (
+          i.user.id === this.gh.operator &&
+          !i.pull_request &&
+          !i.labels.some((l) => l.name === "Done")
+        )
+          issues.set(i.id, i);
+    return [...issues.values()].map((i) => ({ number: i.number }));
+  }
+  private context(i: Issue, comments: Comment[]) {
+    const answers = comments
+      .filter((c) => c.user.id === this.gh.operator)
+      .slice(-6)
+      .map((c) => ({
+        id: c.id,
+        text: c.body.slice(0, 1200),
+        updated: c.updated_at,
+      }));
+    const context = {
+      title: i.title,
+      body: (i.body ?? "").slice(0, 4000),
+      answers,
+    };
+    return { context, stamp: fingerprint(context) };
+  }
+  async action(
+    n: number,
+    op: string,
+    data: RefinementInput = {},
+  ): Promise<ExamReply> {
+    if (this.busy) throw new Conflict("Exam command in progress. Poll again.");
+    this.busy = true;
+    try {
+      const i = await this.owned(n),
+        c = this.load(i),
+        a = c.attempts.at(-1),
+        has = (s: string) => i.labels.some((l) => l.name === s);
+      const issue = { n, i, c, a, has };
+      switch (op) {
+        case "claim":
+        case "refined":
+          return await this.refine(issue, op, data);
+        case "dispatch":
+          return await this.dispatch(issue);
+        case "result":
+          return await this.result(issue);
+        case "qa":
+          return await this.qa(issue);
+        default:
+          throw new Conflict("Unknown exam operation.");
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+  private async refine(
+    { n, i, c, a, has }: ExamIssue,
+    op: "claim" | "refined",
+    data: RefinementInput,
+  ) {
+    if (
+      i.state !== "open" ||
+      has("Approved") ||
+      has("Building") ||
+      has("Your QA") ||
+      has("Done")
+    )
+      return { skip: true };
+    const comments = await this.gh.comments(n),
+      { context, stamp } = this.context(i, comments);
+    const marker = "spec-" + stamp;
+    const exists = comments.some(
+      (t) =>
+        t.user.id === this.gh.bot &&
+        t.body.startsWith("<!-- lf:" + marker + " -->"),
+    );
+    if (op === "claim") {
+      if (exists) {
+        if (has("Refining"))
+          await this.label(i, "Refining", "Ready for approval");
+        return { skip: true };
+      }
+      if (has("Ideas")) await this.label(i, "Ideas", "Refining");
+      else if (has("Ready for approval"))
+        await this.label(i, "Ready for approval", "Refining");
+      else if (!has("Refining")) return { skip: true };
+      const prior = c.claim?.stamp === stamp ? c.claim : undefined;
+      if (prior && prior.expires > Date.now()) return { skip: true };
+      if (prior && prior.count >= 3) {
+        await this.gh.comment(
+          n,
+          "refinement-limit-" + stamp,
+          "Refinement failed three times. Review n8n, add feedback and return the issue to Refining.",
+        );
+        await this.label(i, "Refining", "Stuck");
+        return { skip: true };
+      }
+      c.claim = {
+        id: randomUUID(),
+        stamp,
+        count: (prior?.count ?? 0) + 1,
+        expires: Date.now() + 240000,
+      };
+      this.save(c);
+      return {
+        number: n,
+        stamp,
+        claimId: c.claim.id,
+        context: {
+          ...context,
+          previous: comments
+            .filter(
+              (t) =>
+                t.user.id === this.gh.bot && t.body.startsWith("<!-- lf:spec-"),
+            )
+            .at(-1)
+            ?.body.slice(0, 4000),
+          review: a?.review?.body,
+        },
+      };
+    }
+    if (
+      !has("Refining") ||
+      stamp !== data.stamp ||
+      !c.claim ||
+      c.claim.id !== data.claimId ||
+      c.claim.expires < Date.now()
+    )
+      throw new Conflict("Refinement input changed.");
+    const spec = specification.parse(data.spec);
+    c.refinement = { stamp, issueHash: fingerprint([i.title, i.body]) };
+    this.save(c);
+    await this.gh.comment(n, marker, JSON.stringify(spec, null, 2));
+    await this.label(i, "Refining", "Ready for approval");
+    return { state: "Ready for approval" };
+  }
+  private async dispatch({ n, i, c, a, has }: ExamIssue) {
+    if (has("Done") || has("Your QA"))
+      throw new Conflict("Review the active issue state.");
+    const edge = approvedByOwner(i, await this.gh.events(n), this.gh.operator),
+      approval = String(edge.id);
+    if (has("Manual")) {
+      c.manual = true;
+      this.save(c);
+      await this.label(i, "Approved", "Building");
+      return { manual: true };
+    }
+    if (this.live.occupied) return { queued: true };
+    let attempt = a;
+    if (!attempt || attempt.approval !== approval) {
+      if (a && ["queued", "running", "verifying"].includes(a.status))
+        throw new Conflict("Previous attempt still active.");
+      if (c.attempts.length >= 3)
+        throw new Conflict("Exam retry limit reached.");
+      const comments = await this.gh.comments(n),
+        specComment = comments
+          .filter(
+            (t) =>
+              t.user.id === this.gh.bot &&
+              /^<!-- lf:spec-[0-9a-f]{64} -->\n/.test(t.body),
+          )
+          .at(-1);
+      if (!specComment || specComment.updated_at > edge.created_at)
+        throw new Conflict("Review the current refinement before approval.");
+      const spec = specification.parse(
+        JSON.parse(specComment.body.slice(specComment.body.indexOf("\n") + 1)),
+      );
+      const answer = comments
+        .filter(
+          (t) =>
+            t.user.id === this.gh.operator && t.updated_at <= edge.created_at,
+        )
+        .at(-1);
+      if (
+        a &&
+        (a.status === "question" || a.status === "stuck" || a.pr) &&
+        !(a.review && a.review.submitted_at <= edge.created_at) &&
+        (!answer ||
+          answer.updated_at <=
+            (a.feedbackAfter ?? a.answer ?? specComment.created_at))
+      )
+        throw new Conflict("New operator feedback required.");
+      const stamp = this.context(i, comments).stamp;
+      if (
+        !c.refinement ||
+        c.refinement.issueHash !== fingerprint([i.title, i.body]) ||
+        !specComment.body.startsWith(
+          "<!-- lf:spec-" + c.refinement.stamp + " -->",
+        )
+      )
+        throw new Conflict("Issue content requires a current refinement.");
+      if (!a && !specComment.body.startsWith("<!-- lf:spec-" + stamp + " -->"))
+        throw new Conflict(
+          "Refine the latest issue and comments before dispatch.",
+        );
+      if (spec.questions.length)
+        throw new Conflict(
+          "Answer the refinement questions and request refinement before approval.",
+        );
+      const prior = c.attempts.findLast((prior) => prior.published);
+      const branch = prior ? "issue-" + n : this.gh.base;
+      await this.gh.git(this.live.repo, [
+        "fetch",
+        "--no-tags",
+        this.gh.remote,
+        "refs/heads/" + branch,
+      ]);
+      const base = (
+        await plumbing(this.live.repo, ["rev-parse", "FETCH_HEAD^{commit}"])
+      ).trim();
+      if (prior && prior.head !== base)
+        throw new Conflict(
+          "Issue branch changed outside the verified exam history.",
+        );
+      attempt = {
+        approval,
+        base,
+        spec,
+        checks: [],
+        status: "queued",
+        taskId: "LIVE-" + randomUUID(),
+        answer: answer?.updated_at,
+        feedback: [a?.review?.body, answer?.body]
+          .filter(Boolean)
+          .join("\n")
+          .slice(0, 500),
+      };
+      c.attempts.push(attempt);
+      this.save(c);
+    }
+    let task = this.live.state.tasks.find((t) => t.id === attempt.taskId);
+    if (!task) {
+      const instructions = [
+        attempt.spec.what,
+        "Constraints: " + attempt.spec.constraints,
+        "Acceptance: " + attempt.spec.acceptance.join("; "),
+        "Files: " + attempt.spec.paths.join(", "),
+        "Feedback: " + (attempt.feedback ?? ""),
+        "Return done, question, or stuck. Ask before guessing. Never publish changes.",
+      ].join("\n");
+      if (instructions.length > 2500)
+        throw new Conflict(
+          "Approved specification exceeds runner scope limit.",
+        );
+      task = await this.live.create(
+        {
+          title: i.title.slice(0, 96),
+          instructions,
+          testFile: attempt.spec.testFile,
+        },
+        {
+          id: attempt.taskId,
+          base: attempt.base,
+          exam: { issueId: c.id, number: n, approvalId: approval },
+        },
+      );
+    }
+    const run = task.execution!.runs.at(-1)!;
+    if (run.status === "pending") {
+      const fresh = await this.owned(n);
+      if (
+        fingerprint([fresh.title, fresh.body]) !== c.refinement?.issueHash ||
+        String(
+          approvedByOwner(fresh, await this.gh.events(n), this.gh.operator).id,
+        ) !== approval
+      )
+        throw new Conflict("Approval changed before dispatch.");
+      this.live.approve(task.id, run.id, Date.now() + 1800000);
+    }
+    attempt.runId = run.id;
+    attempt.status = "running";
+    this.save(c);
+    await this.label(i, "Approved", "Building");
+    return {
+      taskId: task.id,
+      runId: run.id,
+      issueId: c.id,
+      branch: "issue-" + n,
+    };
+  }
+  private async result({ n, i, c, a, has }: ExamIssue) {
+    if (a && has("Building") && i.state === "closed" && !c.manual) {
+      const t = this.live.state.tasks.find((t) => t.id === a.taskId);
+      if (
+        t &&
+        ["pending", "starting", "running", "verifying"].includes(
+          t.execution!.runs.at(-1)!.status,
+        )
+      )
+        this.live.cancel(t.id);
+      a.status = "stuck";
+      a.detail = "Issue closed by the operator.";
+      this.save(c);
+      await this.label(i, "Building", "Stuck");
+      return { cancelled: true };
+    }
+    if (!a || !has("Building") || c.manual || i.state !== "open")
+      return { skip: true };
+    const t = this.live.state.tasks.find((t) => t.id === a.taskId),
+      r = t?.execution?.runs.find((r) => r.id === a.runId);
+    if (
+      !r ||
+      ["pending", "starting", "running", "verifying"].includes(r.status)
+    )
+      return { pending: true };
+    if (
+      !["verified", "stuck", "question"].includes(a.status) &&
+      !this.jobs.has(c.id)
+    ) {
+      if (r.status === "failed" && r.examResult?.kind === "question") {
+        a.status = "question";
+        a.detail = publicNote(r.examResult.message);
+      } else if (
+        r.status !== "completed" ||
+        !r.revisionId ||
+        !r.verification ||
+        r.verification.exitCode !== 0 ||
+        r.verification.passed < 1 ||
+        r.verification.passed !== r.verification.tests ||
+        r.examResult?.kind !== "done"
+      ) {
+        a.status = "stuck";
+        a.detail = publicNote(
+          r.examResult?.kind === "stuck"
+            ? r.examResult.message
+            : (r.error ?? r.status),
+        );
+      } else {
+        a.status = "verifying";
+        this.save(c);
+        const job = this.verifyCandidate(c, a, t!)
+          .catch(() => {
+            a.status = "stuck";
+            a.detail = "Independent verification failed.";
+            this.save(c);
+          })
+          .finally(() => this.jobs.delete(c.id));
+        this.jobs.set(c.id, job);
+        return { pending: true };
+      }
+      this.save(c);
+    }
+    if (a.status === "question" || a.status === "stuck") {
+      if (!a.feedbackAfter) {
+        a.feedbackAfter = new Date().toISOString();
+        this.save(c);
+      }
+      const state = a.status === "question" ? "Waiting for you" : "Stuck";
+      await this.gh.comment(
+        n,
+        "result-" + a.approval,
+        (a.detail ?? state) +
+          "\nReply on this issue and apply Approved to authorize another run.",
+      );
+      await this.label(i, "Building", state);
+    }
+    return { status: a.status };
+  }
+  private async qa({ n, i, c, a, has }: ExamIssue) {
+    if (!has("Building") && !has("Your QA")) return { skip: true };
+    const branch = "issue-" + n,
+      prs = await this.gh.pages<PR>(
+        "/pulls?state=all&head=" +
+          encodeURIComponent(this.gh.repo.split("/")[0] + ":" + branch) +
+          "&base=" +
+          encodeURIComponent(this.gh.base),
+      );
+    let pr = prs.find(
+      (p) =>
+        p.head.repo?.full_name === this.gh.repo &&
+        p.head.ref === branch &&
+        p.base.ref === this.gh.base,
+    );
+    if (
+      pr?.merged_at &&
+      !c.manual &&
+      (!a?.pr || a.pr !== pr.number || pr.head.sha !== a?.head)
+    )
+      throw new Conflict("Merged head differs from verified revision.");
+    if (
+      i.state === "closed" &&
+      has("Building") &&
+      a &&
+      ["queued", "running", "verifying"].includes(a.status)
+    )
+      return { pending: true };
+    if (i.state === "closed" && !pr?.merged_at) {
+      await this.label(i, has("Your QA") ? "Your QA" : "Building", "Stuck");
+      return { closed: true };
+    }
+    if (pr?.merged_at) {
+      await this.label(i, has("Your QA") ? "Your QA" : "Building", "Done");
+      return { done: true };
+    }
+    if (c.manual && pr && has("Building")) {
+      await this.label(i, "Building", "Your QA");
+      return { pr: pr.number };
+    }
+    if (pr && has("Your QA") && a?.pr === pr.number) {
+      const reviews = await this.gh.pages<{
+        id: number;
+        user: { id: number };
+        state: string;
+        body: string;
+        submitted_at: string;
+        commit_id: string;
+      }>("/pulls/" + pr.number + "/reviews");
+      const change = reviews
+        .filter(
+          (v) =>
+            v.user.id === this.gh.operator &&
+            v.commit_id === a.head &&
+            ["APPROVED", "CHANGES_REQUESTED"].includes(v.state),
+        )
+        .at(-1);
+      if (change?.state === "CHANGES_REQUESTED") {
+        a.review = {
+          id: change.id,
+          body: change.body.slice(0, 1200),
+          submitted_at: change.submitted_at,
+        };
+        this.save(c);
+        await this.gh.comment(
+          n,
+          "review-" + change.id,
+          "Changes requested on PR #" +
+            pr.number +
+            ". Review the feedback before applying Approved again.",
+        );
+        await this.label(i, "Your QA", "Ready for approval");
+        return { changesRequested: true };
+      }
+      if (pr.state === "closed") {
+        await this.label(i, "Your QA", "Stuck");
+        return { closed: true };
+      }
+    }
+    if (!a || a.status !== "verified" || !a.head || !has("Building"))
+      return { skip: true };
+    const run = this.live.state.tasks
+      .find((t) => t.id === a.taskId)
+      ?.execution?.runs.find((r) => r.id === a.runId);
+    const body = [
+      "Issue #" + n,
+      "Factory task " + a.taskId + " · run " + a.runId,
+      "Node verification: " +
+        run?.verification?.passed +
+        "/" +
+        run?.verification?.tests +
+        " passed (exit " +
+        run?.verification?.exitCode +
+        ")",
+      "Implementation: " + publicNote(run?.examResult?.message ?? a.spec.what),
+      "Independent verification at " + a.head,
+      ...a.checks.map((k) => "- " + k.name + " · exit " + k.exit),
+      a.flagged
+        ? "Flagged: existing tests or GitHub automation changed. Review before merging."
+        : "",
+    ].join("\n");
+    if (pr && pr.state !== "open")
+      throw new Conflict("Previous PR is closed; operator decision required.");
+    await this.gh.git(this.live.repo, [
+      "push",
+      this.gh.remote,
+      a.head + ":refs/heads/" + branch,
+    ]);
+    a.published = true;
+    this.save(c);
+    if (pr) await this.gh.request("/pulls/" + pr.number, "PATCH", { body });
+    else
+      pr = await this.gh.request<PR>("/pulls", "POST", {
+        head: branch,
+        base: this.gh.base,
+        title: i.title.slice(0, 160),
+        body,
+      });
+    a.pr = pr.number;
+    this.save(c);
+    if (a.flagged)
+      for (const target of [n, pr.number])
+        await this.gh.request("/issues/" + target + "/labels", "POST", {
+          labels: ["Flagged"],
+        });
+    await this.label(i, "Building", "Your QA");
+    return { pr: pr.number };
+  }
+  private async verifyCandidate(c: Case, a: Attempt, task: Task) {
+    const r = task.execution!.runs.at(-1)!;
+    const row = this.ledger.db
+      .prepare(
+        "SELECT source_commit,snapshot FROM revisions WHERE task_id=? AND run_id=? AND revision=?",
+      )
+      .get(task.id, r.id, r.revisionId!);
+    if (!row) throw Error("Missing retained revision.");
+    const s = JSON.parse(String(row.snapshot)) as ReviewSnapshot;
+    if (
+      !s.eligible ||
+      !s.files.length ||
+      s.files.some(
+        (f) =>
+          !a.spec.paths.includes(f.path) ||
+          (f.previous && !a.spec.paths.includes(f.previous)),
+      )
+    )
+      throw Error("Output exceeds approved scope.");
+    a.flagged =
+      c.attempts.some((p) => p.published && p.flagged) || flagFiles(s.files);
+    const head = String(row.source_commit),
+      ref = "refs/heads/factory/exam-candidate-" + r.id;
+    try {
+      await plumbing(this.live.repo, [
+        "update-ref",
+        ref,
+        head,
+        "0".repeat(head.length),
+      ]);
+    } catch {
+      if ((await plumbing(this.live.repo, ["rev-parse", ref])).trim() !== head)
+        throw Error("Candidate ref changed.");
+    }
+    a.checks = [];
+    const ok = await this.verify(
+      this.live.repo,
+      r,
+      (k) => {
+        a.checks.push(k);
+        this.save(c);
+      },
+      head,
+      ref,
+    );
+    a.status = ok ? "verified" : "stuck";
+    a.revision = s.revision;
+    a.head = head;
+    a.detail = ok
+      ? "Verified"
+      : "Independent check failed: " + a.checks.at(-1)?.name;
+    this.save(c);
+  }
+  async close() {
+    await Promise.allSettled(this.jobs.values());
+  }
+}

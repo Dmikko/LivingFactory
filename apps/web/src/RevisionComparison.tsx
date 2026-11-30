@@ -1,3 +1,4 @@
+import { apiFetch } from "./network";
 import { useEffect, useState } from "react";
 import type {
   Execution,
@@ -21,7 +22,7 @@ export function AttemptLog({ id, run }: { id: string; run: Execution }) {
       const found: FactoryEvent[] = [];
       let before = "";
       for (;;) {
-        const res = await fetch(
+        const res = await apiFetch(
           "/api/live/tasks/" + encodeURIComponent(id) + "/history" + before,
           { signal: c.signal },
         );
@@ -76,7 +77,7 @@ export function RevisionComparison({
     if (!opened) return;
     const c = new AbortController();
     (async () => {
-      const r = await fetch(url, { signal: c.signal });
+      const r = await apiFetch(url, { signal: c.signal });
       if (!r.ok) throw Error();
       const data = (await r.json()) as RevisionEntry[];
       setEntries(data);
@@ -93,7 +94,7 @@ export function RevisionComparison({
     setDelta(undefined);
     setError("");
     (async () => {
-      const r = await fetch(
+      const r = await apiFetch(
         url + "/compare?" + new URLSearchParams({ from: left, to: right }),
         { signal: c.signal },
       );

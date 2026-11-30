@@ -177,6 +177,7 @@ export interface RevisionEntry {
   created: string;
 }
 export interface Execution {
+  examResult?: { kind: "done" | "question" | "stuck"; message: string };
   revisionId?: string;
   followUp?: Feedback & {
     parentRunId: string;
@@ -234,6 +235,7 @@ export const liveInput = taskInput
   .strict();
 export * from "./goals.ts";
 export interface Task {
+  exam?: { issueId: string; number: number; approvalId: string };
   goal?: { id: string; revision: string; key: string };
   execution?: {
     retryLimit?: number;
@@ -281,6 +283,7 @@ export interface CodexAppServerAdapter {
       fields: Partial<
         Pick<
           Execution,
+          | "examResult"
           | "threadId"
           | "turnId"
           | "totalTokens"

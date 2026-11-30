@@ -135,7 +135,12 @@ export class LiveFactory {
   }
   async create(
     input: z.infer<typeof liveInput>,
-    scoped?: { id: string; base: string; goal: NonNullable<Task["goal"]> },
+    scoped?: {
+      id: string;
+      base: string;
+      goal?: Task["goal"];
+      exam?: Task["exam"];
+    },
   ) {
     const data = liveInput.parse(input),
       base = scoped?.base ?? (await baseCommit(this.repo));
@@ -152,7 +157,8 @@ export class LiveFactory {
     };
     const t: Task = {
       id: scoped?.id ?? "LIVE-" + randomUUID(),
-      ...(scoped ? { goal: scoped.goal } : {}),
+      ...(scoped?.goal ? { goal: scoped.goal } : {}),
+      ...(scoped?.exam ? { exam: scoped.exam } : {}),
       title: data.title,
       created: run.requested,
       status: "blocked",
@@ -168,7 +174,12 @@ export class LiveFactory {
     };
     this.state.tasks.push(t);
     this.append(t, { type: "task.created", payload: { title: t.title } });
-    if (t.goal)
+    if (t.exam)
+      this.activity(
+        t,
+        "Queued under human GitHub approval " + t.exam.approvalId,
+      );
+    else if (t.goal)
       this.activity(
         t,
         "Queued under approved goal plan " + t.goal.revision.slice(0, 12),
@@ -359,7 +370,7 @@ export class LiveFactory {
     const timer = setTimeout(
       () => ctl.abort("timed_out"),
       Math.min(
-        this.policy.maxWallSecondsPerTask * 1000,
+        t.exam ? 30 * 60 * 1000 : this.policy.maxWallSecondsPerTask * 1000,
         deadline === undefined ? Infinity : Math.max(1, deadline - Date.now()),
       ),
     );

@@ -1,3 +1,4 @@
+import { apiFetch } from "./network";
 import { useEffect, useState } from "react";
 import "./review.css";
 import { FeedbackEditor } from "./RevisionFeedback";
@@ -90,7 +91,7 @@ export function CodeReview({
     const ctrl = new AbortController();
     async function read() {
       try {
-        const res = await fetch(url + (currentView ? "?current=1" : ""), {
+        const res = await apiFetch(url + (currentView ? "?current=1" : ""), {
           signal: ctrl.signal,
         });
         const data = await res.json();
@@ -110,7 +111,7 @@ export function CodeReview({
     const ctrl = new AbortController();
     async function read() {
       try {
-        const res = await fetch(url + "/history", { signal: ctrl.signal });
+        const res = await apiFetch(url + "/history", { signal: ctrl.signal });
         if (!res.ok) throw Error();
         setHistory(await res.json());
       } catch {
@@ -129,7 +130,7 @@ export function CodeReview({
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(url, {
+      const res = await apiFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, revision }),

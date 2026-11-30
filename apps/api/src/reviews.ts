@@ -164,7 +164,7 @@ export class Reviews {
     if (this.jobs.has(run.id) || prev?.commit_id)
       throw new ReviewError("Integration already started for this run.");
     db.prepare(
-      "INSERT OR IGNORE INTO reviews(run_id,revision,status,base,target,tree) VALUES(?,?,'pending',?,?,?)",
+      "INSERT INTO reviews(run_id,revision,status,base,target,tree) VALUES(?,?,'pending',?,?,?) ON CONFLICT DO NOTHING",
     ).run(run.id, rev, s.base, s.target, s.tree);
     this.transition(run.id, rev, decision, "Operator decision");
     return this.history(run.id);

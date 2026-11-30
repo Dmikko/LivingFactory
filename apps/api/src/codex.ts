@@ -135,7 +135,7 @@ export class LocalCodex implements CodexAppServerAdapter {
     await this.session(task, cwd, sink, signal, update, false);
   }
   private async session(
-    task: Pick<Task, "id" | "title" | "execution">,
+    task: Pick<Task, "id" | "title" | "execution" | "exam">,
     cwd: string,
     sink: EventSink,
     signal: AbortSignal,
@@ -345,7 +345,7 @@ export class LocalCodex implements CodexAppServerAdapter {
           msg.method === "item/started" ||
           msg.method === "item/completed"
         ) {
-          if (planning && msg.method === "item/completed") {
+          if ((planning || task.exam) && msg.method === "item/completed") {
             const final = z
               .object({
                 type: z.literal("agentMessage"),
@@ -450,15 +450,22 @@ export class LocalCodex implements CodexAppServerAdapter {
           for (const name of Object.keys(entries.data))
             config[group + "." + name + ".enabled"] = false;
       }
-      const policy = planning
-        ? { type: "readOnly", networkAccess: false }
-        : {
-            type: "workspaceWrite",
-            writableRoots: [cwd],
-            networkAccess: false,
-            excludeTmpdirEnvVar: true,
-            excludeSlashTmp: true,
-          };
+      // The immutable cloud wrapper starts an unprivileged container for each session.
+      // Codex's externalSandbox delegates filesystem and network isolation to it.
+      const containerized =
+        process.platform === "linux" &&
+        executable() === "/opt/factory/ops/cloud/run-codex.sh";
+      const policy = containerized
+        ? { type: "externalSandbox", networkAccess: "restricted" }
+        : planning
+          ? { type: "readOnly", networkAccess: false }
+          : {
+              type: "workspaceWrite",
+              writableRoots: [cwd],
+              networkAccess: false,
+              excludeTmpdirEnvVar: true,
+              excludeSlashTmp: true,
+            };
       const probe = await rpc(
         "command/exec",
         {
@@ -549,7 +556,24 @@ export class LocalCodex implements CodexAppServerAdapter {
           cwd,
           approvalPolicy: "never",
           sandboxPolicy: policy,
-          ...(planning ? { outputSchema: plannerSchema } : {}),
+          ...(planning
+            ? { outputSchema: plannerSchema }
+            : task.exam
+              ? {
+                  outputSchema: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["kind", "message"],
+                    properties: {
+                      kind: {
+                        type: "string",
+                        enum: ["done", "question", "stuck"],
+                      },
+                      message: { type: "string" },
+                    },
+                  },
+                }
+              : {}),
           effort,
           input: [
             {
@@ -588,6 +612,21 @@ export class LocalCodex implements CodexAppServerAdapter {
       await finished.promise;
       signal.throwIfAborted();
       if (planning) return planText;
+      if (task.exam) {
+        const outcome = z
+          .object({
+            kind: z.enum(["done", "question", "stuck"]),
+            message: z.string().min(1).max(1600),
+          })
+          .parse(JSON.parse(planText));
+        update({ examResult: outcome });
+        if (outcome.kind !== "done")
+          throw Error(
+            outcome.kind === "question"
+              ? "Exam agent is waiting for an operator answer."
+              : "Exam agent is stuck.",
+          );
+      }
       if (task.execution?.testFile) {
         update({ status: "verifying" });
         sink.emit(task.id, {

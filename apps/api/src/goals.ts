@@ -113,7 +113,7 @@ export class Goals {
     if (detail) g.log.push({ at: now(), detail });
     this.ledger.db
       .prepare(
-        "INSERT INTO goals VALUES(?,?) ON CONFLICT(id) DO UPDATE SET projection=excluded.projection",
+        "INSERT INTO goals(id,projection) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET projection=excluded.projection",
       )
       .run(g.id, JSON.stringify(g));
   }

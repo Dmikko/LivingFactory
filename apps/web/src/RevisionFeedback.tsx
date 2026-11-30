@@ -1,3 +1,4 @@
+import { apiFetch } from "./network";
 import { useState } from "react";
 import { feedbackInput } from "@factory/contracts";
 import type { Criterion, Execution, ReviewSnapshot } from "@factory/contracts";
@@ -54,7 +55,7 @@ export function FeedbackEditor({
         throw Error(
           "Add a description for every criterion and a valid export example.",
         );
-      const res = await fetch(url + "/feedback", {
+      const res = await apiFetch(url + "/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body.data),

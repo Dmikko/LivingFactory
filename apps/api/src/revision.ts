@@ -309,7 +309,9 @@ export async function retainRevision(
       throw new ReviewError("Revision reference mismatch.");
   }
   ledger.db
-    .prepare("INSERT OR IGNORE INTO revisions VALUES(?,?,?,?,?,?,?)")
+    .prepare(
+      "INSERT INTO revisions(revision,task_id,run_id,parent,source_commit,snapshot,created) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+    )
     .run(
       s.revision,
       taskId,
@@ -324,7 +326,7 @@ export async function retainRevision(
 export function revisionList(ledger: Ledger, taskId: string) {
   return ledger.db
     .prepare(
-      "SELECT revision,run_id AS runId,parent,source_commit AS [commit],created FROM revisions WHERE task_id=? ORDER BY rowid",
+      'SELECT revision,run_id AS "runId",parent,source_commit AS "commit",created FROM revisions WHERE task_id=? ORDER BY rowid',
     )
     .all(taskId) as unknown as RevisionEntry[];
 }

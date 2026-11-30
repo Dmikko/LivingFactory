@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "./network";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
@@ -183,7 +184,7 @@ function TaskHistory({
   const endpoint = "/api/" + state.mode + "/tasks/" + task.id + "/history";
   useEffect(() => {
     const ctl = new AbortController();
-    fetch(endpoint, { signal: ctl.signal })
+    apiFetch(endpoint, { signal: ctl.signal })
       .then(async (r) => {
         if (!r.ok) throw new Error();
         const rows: FactoryEvent[] = await r.json();
@@ -206,7 +207,7 @@ function TaskHistory({
   ].sort((a, b) => b.sequence - a.sequence);
   async function older() {
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         endpoint + "?before=" + rows.at(-1)?.sequence,
       );
       if (!response.ok) throw new Error();
@@ -251,7 +252,8 @@ export default function App() {
     setOnline(false);
     setState(null);
     const stream = new EventSource(
-      mode === "live" ? "/api/live/events" : "/api/events",
+      apiUrl(mode === "live" ? "/api/live/events" : "/api/events"),
+      { withCredentials: true },
     );
     stream.addEventListener("snapshot", (ev) => {
       setState(JSON.parse(ev.data));
@@ -272,7 +274,7 @@ export default function App() {
     setBusy(true);
     setError("");
     try {
-      const r = await fetch(
+      const r = await apiFetch(
         (target === "live" ? "/api/live/" : "/api/") + path,
         {
           method: "POST",

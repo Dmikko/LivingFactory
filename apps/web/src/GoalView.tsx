@@ -1,3 +1,4 @@
+import { apiFetch } from "./network";
 import { useEffect, useState } from "react";
 import type { Goal, GoalInput, ReviewSnapshot } from "@factory/contracts";
 import { Diff } from "./CodeReview";
@@ -47,7 +48,7 @@ export function GoalView({ openTask }: { openTask: (id: string) => void }) {
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
       try {
-        const res = await fetch(endpoint, { signal: c.signal });
+        const res = await apiFetch(endpoint, { signal: c.signal });
         if (!res.ok) throw Error();
         const data = await res.json();
         if (!c.signal.aborted) setList(data);
@@ -71,7 +72,7 @@ export function GoalView({ openTask }: { openTask: (id: string) => void }) {
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         action === "create"
           ? endpoint
           : endpoint + "/" + goal!.id + "/" + action,
@@ -94,7 +95,7 @@ export function GoalView({ openTask }: { openTask: (id: string) => void }) {
       const data = await res.json();
       if (!res.ok) throw Error(data.error);
       select(data.id);
-      setList(await (await fetch(endpoint)).json());
+      setList(await (await apiFetch(endpoint)).json());
       if (action === "create") {
         showForm(false);
         setInput(defaults);
@@ -349,7 +350,9 @@ export function GoalView({ openTask }: { openTask: (id: string) => void }) {
               className="btn"
               onClick={async () => {
                 try {
-                  const res = await fetch(endpoint + "/" + goal.id + "/diff");
+                  const res = await apiFetch(
+                    endpoint + "/" + goal.id + "/diff",
+                  );
                   if (!res.ok) throw Error();
                   setDiff(await res.json());
                 } catch {
