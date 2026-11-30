@@ -14,7 +14,11 @@ export default defineConfig({
     deployed && process.env.LF_BROWSER_SESSION
       ? "**/*.spec.ts"
       : "**/session.spec.ts",
-  use: { ...local.use, baseURL: deployed ?? "http://127.0.0.1:5195" },
+  use: {
+    ...local.use,
+    baseURL: deployed ?? "http://127.0.0.1:5195",
+    trace: deployed ? "off" : local.use?.trace,
+  },
   webServer: deployed
     ? undefined
     : {

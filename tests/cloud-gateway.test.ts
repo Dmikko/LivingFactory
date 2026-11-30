@@ -56,6 +56,14 @@ it("binds a one-use OAuth flow to its browser and GitHub operator, protects writ
   }
   try {
     expect((await get("/api/live/state")).statusCode).toBe(401);
+    const approval = await app.inject({
+      method: "POST",
+      url: "/api/live/tasks/example/approve",
+      headers,
+      payload: { runId: "example-run" },
+    });
+    expect(approval.statusCode).toBe(401);
+    expect(lastAuth).toBe("");
     const invalid = await flow();
     expect(
       (await get(invalid.url.replace("state=", "state=wrong"), invalid.browser))

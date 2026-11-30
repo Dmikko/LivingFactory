@@ -6,6 +6,9 @@
   NODE_VERSION = "24"
 [context.production.environment]
   VITE_API_ORIGIN = "https://api.factory.dmikko.com"
+# The dedicated staging site's primary branch also uses the production context.
+[context."milestone/protected-staging".environment]
+  VITE_API_ORIGIN = "https://api.staging.factory.dmikko.com"
 [context.deploy-preview.environment]
   VITE_API_ORIGIN = "https://api.staging.factory.dmikko.com"
 [context.branch-deploy.environment]
