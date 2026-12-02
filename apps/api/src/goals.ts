@@ -221,6 +221,10 @@ export class Goals {
     return g;
   }
   private plan(g: Goal, feedback: string) {
+    if (!this.live.executionAvailable) {
+      this.block(g, "Goal saved. Codex planning is unavailable on this staging host.");
+      return;
+    }
     if (this.live.occupied) conflict("The Codex slot is occupied.");
     const cap = Math.min(policy.plannerTokens, this.available(g));
     if (cap <= 0) {
@@ -367,6 +371,7 @@ export class Goals {
       return g;
     }
     if (action === "resume" && g.status === "paused") {
+      if (!this.live.executionAvailable) conflict("Goal execution requires an isolated runner.");
       g.status = "running";
       this.save(g, "Operator resumed goal.");
       return g;
@@ -377,6 +382,7 @@ export class Goals {
       g.approved === revision &&
       !g.input.internal
     ) {
+      if (!this.live.executionAvailable) conflict("Goal promotion requires an isolated runner.");
       const s = g.steps.find((s) => s.status === "verified");
       if (!s || feedback !== s.revision)
         conflict("Select the exact verified step revision.");
@@ -399,6 +405,7 @@ export class Goals {
       identity(g, r, g.plans.length - 1) !== revision
     )
       conflict("An unchanged ordinary-risk plan is required.");
+    if (!this.live.executionAvailable) conflict("Goal execution requires an isolated runner.");
     g.approved = revision;
     g.status = "running";
     g.deadline = Date.now() + g.input.minutes * 60000;
@@ -416,7 +423,7 @@ export class Goals {
     return this.live.state.tasks.find((t) => t.id === s.taskId);
   }
   tick() {
-    if (this.closed || this.pending) return this.pending;
+    if (this.closed || this.pending || !this.live.executionAvailable) return this.pending;
     this.pending = this.cycle().finally(() => {
       this.pending = undefined;
     });

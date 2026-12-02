@@ -48,12 +48,14 @@ beforeEach(async () => {
         "export const count = " + (run.followUp.depth + 1) + ";\n",
       );
       if (behavior === "fail") throw Error("Acceptance fixture failed");
-      if (behavior === "wait")
+      if (behavior === "wait") {
+        signal.throwIfAborted();
         await new Promise<void>((_, reject) =>
           signal.addEventListener("abort", () => reject(Error("Stopped")), {
             once: true,
           }),
         );
+      }
     },
   };
   live = new LiveFactory(ledger, repo, adapter);

@@ -10,7 +10,7 @@ import { z } from "zod";
 import { feedbackInput, liveInput, taskInput } from "@factory/contracts";
 import { CapacityError, Factory } from "./factory.ts";
 
-import { Conflict, LiveFactory } from "./live.ts";
+import { Conflict, LiveFactory, runnerUnavailable } from "./live.ts";
 import type { Ledger } from "./ledger.ts";
 export function api(
   factory = new Factory(),
@@ -243,6 +243,7 @@ export function api(
         const run = lookup(req.params),
           s = await review.open(run, req.query.current === "1");
         if (
+          live.executionAvailable &&
           s.eligible &&
           (!run.revisionId || s.tree === (await review.open(run, false)).tree)
         )
@@ -328,6 +329,8 @@ export function api(
           .send({ error: "Choose a decision and a reviewed revision." });
       const run = lookup(req.params),
         { action, revision } = body.data;
+      if (action === "integrate" && !live.executionAvailable)
+        throw new Conflict(runnerUnavailable);
       if (action === "changes_requested")
         return reply.code(400).send({
           error:

@@ -34,6 +34,7 @@ export const limits = budget.parse(
 const transient = (s: RunStatus) =>
   ["starting", "running", "verifying"].includes(s);
 export class Conflict extends Error {}
+export const runnerUnavailable = "Live execution is unavailable on staging until an isolated runner is connected.";
 export class LiveFactory {
   state: FactoryState;
   store = new RingStore();
@@ -41,6 +42,7 @@ export class LiveFactory {
   private ledger: Ledger;
   private policy: typeof limits;
   readonly repo: string;
+  readonly executionAvailable: boolean;
   private adapter: CodexAppServerAdapter;
   private active?: {
     id: string;
@@ -52,9 +54,11 @@ export class LiveFactory {
     repo: string,
     adapter: CodexAppServerAdapter = new LocalCodex(),
     policy = limits,
+    executionAvailable = true,
   ) {
     this.ledger = ledger;
     this.repo = repo;
+    this.executionAvailable = executionAvailable;
     this.adapter = adapter;
     this.policy = budget.parse(policy);
     this.state = ledger.load("live") ?? {
@@ -301,6 +305,7 @@ export class LiveFactory {
     this.notify();
   }
   approve(id: string, runId: string, deadline?: number) {
+    if (!this.executionAvailable) throw new Conflict(runnerUnavailable);
     const t = this.task(id),
       run = this.current(t);
     if (this.occupied || run.status !== "pending" || run.id !== runId)

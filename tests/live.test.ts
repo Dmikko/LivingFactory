@@ -50,6 +50,17 @@ afterEach(() => {
 });
 const wait = async (predicate: () => boolean) =>
   expect.poll(predicate, { timeout: 6000 }).toBe(true);
+it("keeps a staged run pending when execution is unavailable", async () => {
+  const live = new LiveFactory(ledger, repo, undefined, undefined, false);
+  const task = await live.create(input);
+  const run = task.execution!.runs[0];
+  const before = ledger.history("live", task.id);
+
+  expect(() => live.approve(task.id, run.id)).toThrow(/isolated runner/);
+  expect(run.status).toBe("pending");
+  expect(run.worktree).toBeUndefined();
+  expect(ledger.history("live", task.id)).toEqual(before);
+});
 it("requires exact approval, creates a worktree and recovers the event history and outcome", async () => {
   let calls = 0;
   const adapter: CodexAppServerAdapter = {
