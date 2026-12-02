@@ -1,13 +1,15 @@
 # Protected staging acceptance · 2 December 2026
 
-**Oracle PostgreSQL is deployed and verified. The authenticated online Hub is pending.** Release base `milestone/cloud-exam` at `772e2ac`, staging branch `milestone/protected-staging`. The application release candidate is `7a0c6af`. The M5 ledger records `a1eec6f` as completed with human review pending.
+**The private Netlify frontend and Oracle PostgreSQL are deployed. Factory OAuth and the public staging API are pending.** Release base `milestone/cloud-exam` at `772e2ac`, staging branch `milestone/protected-staging`. The application release candidate is `7a0c6af`. The M5 ledger records `a1eec6f` as completed with human review pending.
 
 | Endpoint | Observed result |
 | --- | --- |
 | [Staging Hub](https://staging.factory.dmikko.com) | Cloudflare DNS returned NXDOMAIN. HTTPS and owner login pending. |
 | [Staging API readiness](https://api.staging.factory.dmikko.com/readyz) | DNS returned NXDOMAIN after database deployment. Caddy, public gateway, core and runner acceptance are pending. |
-| [Netlify-assigned URL](https://living-factory-staging.netlify.app) | HTTP 404. Dedicated empty project `da13b0fc-73ff-4a03-9946-23f9508651e0` exists in team `johanson-mrj`. No published build. The connector exposes legacy password/SSO flags. Its response cannot attest the project visibility setting. |
+| [Netlify-assigned URL](https://living-factory-staging.netlify.app) | Published staging branch at `c014d37`. Both this URL and the immutable deploy URL returned HTTP 401 without a session. The owner passed Netlify edge authentication in Vivaldi and saw “The factory API is unavailable.” |
 | [n8n](https://n8n.dmikko.com) | Authenticated workflow-management API worked. The four imports below have no active version. End-to-end connectivity with the staging core and GitHub App is pending. |
+
+On 2 December the [first private frontend deploy](https://app.netlify.com/projects/living-factory-staging/deploys/6b107df9d99ca0b61ae1a132) published in 28 seconds, built from the repository root with `npm ci && npm run build` and served `dist/web`. Its Git SHA is `c014d3717f9cfa8ddd26e058c2418298bebe3f0b`. Both custom names still failed DNS resolution after publication. This verified the Netlify visitor gate. Factory authorization, the 3D world and SSE require the API.
 
 ## Infrastructure and recovery evidence
 
@@ -91,7 +93,7 @@ The existing adapter assumes local App Server stdio, worktrees and Docker mounts
 ## Owner checklist
 
 1. **Runner.** No new host or subscription is needed for the hosted proof. For a future remote adapter, review the dispatch workflow before authorizing Actions read/write for its dispatcher. The current staging App lacks this permission.
-2. **Netlify.** The staging project visibility was verified Private for primary deploys and previews. Team billing showed 994.1 of 1,000 credits remaining with automatic recharge disabled on 1 December. The selected repository is private `Dmikko/LivingFactory`. [Staging project](https://app.netlify.com/projects/living-factory-staging) · [Team billing](https://app.netlify.com/teams/johanson-mrj/billing)
+2. **Netlify.** The staging project visibility was verified Private for primary deploys and previews. Team billing showed 994.1 of 1,000 credits remaining with automatic recharge disabled on 1 December. Continuous deployment is linked to the staging branch of private `Dmikko/LivingFactory`. [Staging project](https://app.netlify.com/projects/living-factory-staging) · [Team billing](https://app.netlify.com/teams/johanson-mrj/billing)
 3. **Provide the staging OAuth client secret.** In GitHub → Settings → Developer settings → GitHub Apps → living-factory-staging-dmikko → General → Client secrets, use the existing secret or generate a new one if needed. Store it privately at `/srv/living-factory/secrets/oauth_secret` on the trusted gateway host. Place the existing App key at `/srv/living-factory/secrets/github_app_key` for the trusted Core only. The public identifiers are in the staging env example.
 
 4. **Authorize staging certificate and DNS access when the origins are ready.** In **Netlify staging project → Domain management → Production domains**, associate only `staging.factory.dmikko.com`. Use certificates that cover the exact two names; arrange existing certificates or domain validation before traffic cutover. In **Cloudflare → dmikko.com → DNS → Records**, the intended records are CNAME `staging.factory` → `living-factory-staging.netlify.app` and `api.staging.factory` → the measured, approved gateway origin. Use a zone-scoped DNS credential via a secret manager or make just these changes once the origins and certificates are verified. Check TLS at the origin and at the public edge for both multi-level hostnames. A wildcard for `*.dmikko.com` covers neither hostname.
