@@ -338,24 +338,31 @@ export class Exam {
         t.user.id === this.gh.bot &&
         t.body.startsWith("<!-- lf:" + marker + " -->"),
     );
+    const once = this.refinementMode === "once";
+    const source = once ? "Ideas" : "Refining";
     if (op === "claim") {
       if (exists) {
-        if (has("Refining"))
-          await this.label(i, "Refining", "Ready for approval");
+        if (has(source) && (!once || c.refinement?.stamp === stamp))
+          await this.label(i, source, "Ready for approval");
         return { skip: true };
       }
-      if (
-        this.refinementMode === "once" &&
-        (c.oneShotClaimed ||
+      if (once) {
+        if (
+          !has("Ideas") ||
+          i.labels.length !== 1 ||
+          comments.length ||
+          c.oneShotClaimed ||
+          c.claim ||
           c.fixtureClaim?.stamp !== stamp ||
-          !c.fixtureClaim.validated)
-      ) {
-        return { skip: true };
+          !c.fixtureClaim.validated
+        )
+          return { skip: true };
+      } else {
+        if (has("Ideas")) await this.label(i, "Ideas", "Refining");
+        else if (has("Ready for approval"))
+          await this.label(i, "Ready for approval", "Refining");
+        else if (!has("Refining")) return { skip: true };
       }
-      if (has("Ideas")) await this.label(i, "Ideas", "Refining");
-      else if (has("Ready for approval"))
-        await this.label(i, "Ready for approval", "Refining");
-      else if (!has("Refining")) return { skip: true };
       const prior = c.claim?.stamp === stamp ? c.claim : undefined;
       if (prior && prior.expires > Date.now()) return { skip: true };
       if (prior && prior.count >= 3) {
@@ -373,7 +380,7 @@ export class Exam {
         count: (prior?.count ?? 0) + 1,
         expires: Date.now() + 240000,
       };
-      if (this.refinementMode === "once") c.oneShotClaimed = true;
+      if (once) c.oneShotClaimed = true;
       this.save(c);
       return {
         number: n,
@@ -393,9 +400,11 @@ export class Exam {
       };
     }
     if (
-      !has("Refining") ||
+      !has(source) ||
+      (once && (i.labels.length !== 1 || !c.oneShotClaimed)) ||
       stamp !== data.stamp ||
       !c.claim ||
+      c.claim.stamp !== stamp ||
       c.claim.id !== data.claimId ||
       c.claim.expires < Date.now()
     )
@@ -404,7 +413,7 @@ export class Exam {
     c.refinement = { stamp, issueHash: fingerprint([i.title, i.body]) };
     this.save(c);
     await this.gh.comment(n, marker, JSON.stringify(spec, null, 2));
-    await this.label(i, "Refining", "Ready for approval");
+    await this.label(i, source, "Ready for approval");
     return { state: "Ready for approval" };
   }
   private async dispatch({ n, i, c, a, has }: ExamIssue) {

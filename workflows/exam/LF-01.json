@@ -141,10 +141,12 @@
           "mode": "id",
           "value": "gpt-4.1-mini"
         },
+        "responsesApiEnabled": false,
         "options": {
           "temperature": 0,
           "maxTokens": 1500,
           "maxRetries": 0,
+          "responseFormat": "json_object",
           "timeout": 60000
         }
       },

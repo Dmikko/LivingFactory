@@ -77,6 +77,14 @@ it("validates the fixture without GitHub writes and submits one real specificati
   const claim = await real.action(7, "claim");
   expect(claim.claimId).toBeTruthy();
   expect(await instance("once").action(7, "claim")).toEqual({ skip: true });
+  await expect(real.action(7, "refined", {
+    stamp: claim.stamp,
+    claimId: claim.claimId,
+    spec: { ...spec, testFile: "outside.test.mjs" },
+  })).rejects.toThrow();
+  expect(github.request).not.toHaveBeenCalled();
+  expect(github.comment).not.toHaveBeenCalled();
+  expect(issue.labels).toEqual([{ name: "Ideas" }]);
   expect(await real.action(7, "refined", { stamp: claim.stamp, claimId: claim.claimId, spec }))
     .toEqual({ state: "Ready for approval" });
   expect(await instance("once").action(7, "claim")).toEqual({ skip: true });
