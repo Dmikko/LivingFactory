@@ -172,7 +172,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ { stamp: $('Claim refinement').item.json.stamp, claimId: $('Claim refinement').item.json.claimId, spec: JSON.parse($json.text) } }}",
+        "jsonBody": "={{ { stamp: $('Claim refinement').item.json.stamp, claimId: $('Claim refinement').item.json.claimId, spec: $json } }}",
         "options": {
           "timeout": 30000
         }
