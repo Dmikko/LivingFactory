@@ -23,12 +23,12 @@ const remote = process.env.FACTORY_ACTIONS_TAG
   : undefined;
 const live = new LiveFactory(ledger, required("FACTORY_REPO"), undefined, undefined, false, remote);
 const hub = api(ledger.demo(), 6500, { ledger, live }, token);
-await hub.listen({ host: "0.0.0.0", port: 8081 });
 if (remote) {
-  void live.checkRemote();
   const timer = globalThis.setInterval(() => void live.checkRemote(), 60000);
   timer.unref();
   hub.addHook("preClose", () => { globalThis.clearInterval(timer); });
 }
+await hub.listen({ host: "0.0.0.0", port: 8081 });
+if (remote) void live.checkRemote();
 process.once("SIGTERM", () => hub.close());
 process.once("SIGINT", () => hub.close());
