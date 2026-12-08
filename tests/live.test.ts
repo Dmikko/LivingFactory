@@ -14,7 +14,7 @@ import { LiveFactory, limits } from "../apps/api/src/live.ts";
 import { api } from "../apps/api/src/server.ts";
 import type { CodexAppServerAdapter } from "@factory/contracts";
 import { ActionsExecution } from "../apps/api/src/actions-execution.ts";
-import { GitHubActions, offlineInstruction, offlineTest } from "../apps/api/src/actions.ts";
+import { GitHubActions, actionsIdentityMismatch, offlineInstruction, offlineTest } from "../apps/api/src/actions.ts";
 
 let repo: string, ledger: Ledger;
 const input = {
@@ -67,6 +67,7 @@ it("reconciles an ambiguous dispatch after restart and confirms cancellation wit
   const workflowSha = "a".repeat(40);
   let dispatches = 0;
   let cancellations = 0;
+  let identityReads = 0;
   let visible = false;
   class FixtureActions extends GitHubActions {
     override async ready() {
@@ -80,6 +81,7 @@ it("reconciles an ambiguous dispatch after restart and confirms cancellation wit
       return visible ? 42 : undefined;
     }
     override async get(_runId: string, remote: Parameters<GitHubActions["get"]>[1]) {
+      if (++identityReads === 1) throw Error(actionsIdentityMismatch);
       return {
         id: 42, workflow_id: 7, repository: { id: 1 }, head_repository: { id: 1 },
         actor: { id: 2 }, head_sha: remote.workflowSha, event: "workflow_dispatch" as const,

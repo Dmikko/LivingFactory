@@ -18,6 +18,7 @@ import { snapshot, retainRevision } from "./revision.ts";
 import type { Feedback } from "@factory/contracts";
 import { RingStore } from "./factory.ts";
 import type { ActionsExecution } from "./actions-execution.ts";
+import { actionsIdentityMismatch } from "./actions.ts";
 
 const budget = z.object({
   maxWallSecondsPerTask: z.number().positive().max(3600),
@@ -78,6 +79,16 @@ export class LiveFactory {
     this.state.events.forEach((e) => this.store.append(e));
     for (const t of this.state.tasks) {
       const run = this.current(t);
+      if (this.remote && run.status === "failed" && run.error === actionsIdentityMismatch &&
+          run.remote?.githubId && !run.remote.stopped && !this.active &&
+          !run.revisionId) {
+        run.status = "starting";
+        run.error = undefined;
+        run.ended = undefined;
+        t.status = "queued";
+        this.activity(t, "Reconciling the previously dispatched Actions run.");
+        this.notify();
+      }
       if (transient(run.status) && run.remote && this.remote && !this.active)
         this.watchRemote(t, run);
       else if (transient(run.status))
@@ -403,11 +414,13 @@ export class LiveFactory {
       this.notify();
     };
     const done = (async () => {
-      if (Date.now() >= remote.deadline) remote.stopped ??= "timed_out";
-      const timer = setTimeout(() => {
+      if (Date.now() >= remote.deadline && !remote.githubId)
+        remote.stopped ??= "timed_out";
+      const remaining = remote.deadline - Date.now();
+      const timer = remaining > 0 ? setTimeout(() => {
         remote.stopped ??= "timed_out";
         persist("Actions wall-clock deadline reached.");
-      }, Math.max(0, remote.deadline - Date.now()));
+      }, remaining) : undefined;
       try {
         await this.remote!.run(this.ledger, this.repo, task, run, controller.signal, persist);
         if (!controller.signal.aborted)

@@ -102,7 +102,7 @@ The staging Core uses the Actions adapter only with the [Actions Compose overrid
 
 Core pulls results through GitHub's authenticated REST API, checking the repository, workflow ID, approved SHA, App bot, unique approval hash and first attempt. It requires the trusted job's independent verifier and upload steps to pass, then verifies the artifact digest, bundle commit ancestry, changed path and marker bytes. No inbound result endpoint or callback credentials are required. The immutable approval is persisted before issuing the dispatch, so a lost response triggers lookup instead of a second dispatch.
 
-Live acceptance and the first actual hosted duration remain pending until the workflow is on the default branch and the App permission is active.
+The workflow is on the default branch through PR #1. Installation `187596827` accepted Actions write for the selected repository. The socket-free staging Core is online. The first [Hub-dispatched run](https://github.com/Dmikko/LivingFactory/actions/runs/48122289432) used 111 seconds of hosted job time. Codex App Server wrote the marker and the separate verifier passed its one test at `31e819177541fd04769d15dcb42e40240ce401a9`. The receipt exporter expected TAP and rejected the default Node report after verification, so GitHub published no artifact. The Hub preserved the failed outcome for the same run across a Core restart. The runner explicitly selects TAP for the next acceptance attempt.
 
 ### M5.6A socket-free staging
 

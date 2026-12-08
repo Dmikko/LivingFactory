@@ -34,6 +34,7 @@ const artifactInput = z.object({
 export const offlineInstruction = "Run the offline Codex App Server proof.";
 export const offlineTest = "examples/queue-board/queue.test.mjs";
 export const offlineMarker = "runner-proof/probe";
+export const actionsIdentityMismatch = "GitHub Actions run identity does not match approval.";
 export const offlineReceipt = z.object({
   runId: z.uuid(),
   approval: digest,
@@ -176,7 +177,7 @@ export class GitHubActions {
         run.repository.id !== this.config.repoId || run.head_repository.id !== this.config.repoId ||
         run.actor.id !== this.config.bot || run.head_sha !== state.workflowSha ||
         run.display_title !== this.title(runId, state.approval))
-      throw Error("GitHub Actions run identity does not match approval.");
+      throw Error(actionsIdentityMismatch);
     return run;
   }
 
@@ -209,7 +210,7 @@ export class GitHubActions {
     return bytes;
   }
 
-  async verifiedJob(remoteId: number) {
+  async verifiedJob(remoteId: number, deadline: number) {
     const result = z.object({
       jobs: z.array(z.object({
         name: z.literal("execute"),
@@ -223,7 +224,9 @@ export class GitHubActions {
     for (const step of ["Run App Server and independently verify revision", "Publish verified result"])
       if (!job.steps.some((entry) => entry.name === step && entry.conclusion === "success"))
         throw Error("GitHub did not confirm the verification and publication steps.");
-    const seconds = (Date.parse(job.completed_at) - Date.parse(job.started_at)) / 1000;
+    const completed = Date.parse(job.completed_at);
+    if (completed > deadline) throw Error("The hosted job completed after its approved deadline.");
+    const seconds = (completed - Date.parse(job.started_at)) / 1000;
     if (seconds < 0 || seconds > 600) throw Error("Unexpected hosted runner duration.");
     return seconds;
   }

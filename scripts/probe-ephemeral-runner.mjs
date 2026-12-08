@@ -50,7 +50,7 @@ try {
     "--entrypoint", "sh", "living-factory-verifier:m3", "-ec",
     'node /opt/factory/prepare-verification.mjs "$1" && cd /work/tree && ' +
       'test "$(git rev-parse HEAD)" = "$1" && test "$(cat runner-proof/probe)" = ok && ' +
-      "node --test examples/queue-board/queue.test.mjs", "verify", revision,
+      "node --test --test-reporter=tap examples/queue-board/queue.test.mjs", "verify", revision,
   ]);
   console.log(verification);
   console.log(JSON.stringify({ base, verifiedRevision: revision, marker }));

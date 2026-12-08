@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Execution, Task } from "@factory/contracts";
-import { GitHubActions, offlineInstruction, offlineMarker, offlineReceipt, offlineTest, waitForActions } from "./actions.ts";
+import { GitHubActions, actionsIdentityMismatch, offlineInstruction, offlineMarker, offlineReceipt, offlineTest, waitForActions } from "./actions.ts";
 import type { Ledger } from "./ledger.ts";
 import { plumbing, renderTree, retainRevision } from "./revision.ts";
 
@@ -60,6 +60,7 @@ export class ActionsExecution {
     }
     let cancelSent = false;
     let cancellationChecks = 0;
+    let identityChecks = 0;
     while (true) {
       signal.throwIfAborted();
       if (!remote.githubId) {
@@ -69,16 +70,27 @@ export class ActionsExecution {
         else if (remote.stopped && Date.now() >= remote.deadline) return;
       }
       if (remote.githubId) {
-        const job = await this.github.get(run.id, remote, remote.githubId);
+        const job = await this.github.get(run.id, remote, remote.githubId).catch((error: unknown) => {
+          if (error instanceof Error && error.message === actionsIdentityMismatch && ++identityChecks < 4)
+            return undefined;
+          throw error;
+        });
+        if (!job) {
+          await waitForActions(signal);
+          continue;
+        }
+        identityChecks = 0;
         if (job.status === "completed") {
           if (remote.stopped) return;
           if (job.conclusion !== "success") throw Error("GitHub Actions concluded: " + job.conclusion);
-          const seconds = await this.github.verifiedJob(remote.githubId);
+          const seconds = await this.github.verifiedJob(remote.githubId, remote.deadline);
           await this.accept(ledger, repo, task, run, remote.githubId, signal);
           remote.runnerSeconds = seconds;
           persist("Independently verified revision and test receipt retained.");
           return;
         }
+        if (Date.now() >= remote.deadline)
+          remote.stopped ??= "timed_out";
         if (remote.stopped) {
           if (!cancelSent) {
             await this.github.cancel(run.id, remote, remote.githubId);
