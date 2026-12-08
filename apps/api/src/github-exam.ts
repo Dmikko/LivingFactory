@@ -36,6 +36,7 @@ export class GitHubExam {
   private installation: string;
   private pem: string;
   private repoId: number;
+  private readonly intakeOnly: boolean;
   constructor(config: {
     repo: string;
     repoId: number;
@@ -45,6 +46,7 @@ export class GitHubExam {
     installation: string;
     pem: string;
     base: string;
+    intakeOnly?: boolean;
   }) {
     if (
       !/^[\w.-]+\/[\w.-]+$/.test(config.repo) ||
@@ -64,6 +66,7 @@ export class GitHubExam {
     this.installation = config.installation;
     this.pem = config.pem;
     this.base = config.base;
+    this.intakeOnly = config.intakeOnly ?? false;
   }
   private async token() {
     if (this.cached && this.cached.until > Date.now()) return this.cached.value;
@@ -89,11 +92,9 @@ export class GitHubExam {
         },
         body: JSON.stringify({
           repository_ids: [this.repoId],
-          permissions: {
-            contents: "write",
-            issues: "write",
-            pull_requests: "write",
-          },
+          permissions: this.intakeOnly
+            ? { issues: "write" }
+            : { contents: "write", issues: "write", pull_requests: "write" },
         }),
         redirect: "error",
         signal: AbortSignal.timeout(10000),

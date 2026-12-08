@@ -1,3 +1,5 @@
+import { lookup } from "node:dns/promises";
+import { networkInterfaces } from "node:os";
 import { Ledger } from "../apps/api/src/ledger.ts";
 import { LiveFactory } from "../apps/api/src/live.ts";
 import { PostgresStore } from "../apps/api/src/postgres.ts";
@@ -5,6 +7,10 @@ import { required, secret } from "../apps/api/src/cloud-config.ts";
 import { api } from "../apps/api/src/server.ts";
 import { GitHubActions } from "../apps/api/src/actions.ts";
 import { ActionsExecution } from "../apps/api/src/actions-execution.ts";
+import { Exam } from "../apps/api/src/exam.ts";
+import { GitHubExam } from "../apps/api/src/github-exam.ts";
+import { sameSecret } from "../apps/api/src/gateway.ts";
+import { stagingRefinement } from "../apps/api/src/staging-refinement.ts";
 
 const token = secret("FACTORY_CORE_TOKEN");
 if (token.length < 32) throw Error("Private service credential required.");
@@ -23,6 +29,37 @@ const remote = process.env.FACTORY_ACTIONS_TAG
   : undefined;
 const live = new LiveFactory(ledger, required("FACTORY_REPO"), undefined, undefined, false, remote);
 const hub = api(ledger.demo(), 6500, { ledger, live }, token);
+const refinementMode = process.env.FACTORY_REFINEMENT_MODE;
+if (refinementMode) {
+  if (refinementMode !== "fixture" && refinementMode !== "once")
+    throw Error("Invalid staging refinement mode.");
+  const automation = secret("FACTORY_EXAM_TOKEN");
+  if (sameSecret(token, automation))
+    throw Error("Distinct staging credentials required.");
+  const exam = new Exam(
+    ledger,
+    live,
+    new GitHubExam({
+      repo: required("GITHUB_REPOSITORY"),
+      repoId: Number(required("GITHUB_REPO_ID")),
+      operator: Number(required("EXAM_OPERATOR_ID")),
+      bot: Number(required("GITHUB_BOT_ID")),
+      base: required("EXAM_BASE_BRANCH"),
+      appId: required("GITHUB_APP_ID"),
+      installation: required("GITHUB_INSTALLATION_ID"),
+      pem: secret("GITHUB_PRIVATE_KEY"),
+      intakeOnly: true,
+    }),
+    undefined,
+    refinementMode,
+  );
+  const { address } = await lookup("lf-staging-refinement-core", { family: 4 });
+  if (!Object.values(networkInterfaces()).flat().some((ip) => ip.address === address && !ip.internal))
+    throw Error("The staging refinement address must belong to Core.");
+  const internal = stagingRefinement(exam, Number(required("FACTORY_REFINEMENT_ISSUE")), automation);
+  hub.addHook("preClose", () => internal.close());
+  await internal.listen({ host: address, port: 8082 });
+}
 if (remote) {
   const timer = globalThis.setInterval(() => void live.checkRemote(), 60000);
   timer.unref();

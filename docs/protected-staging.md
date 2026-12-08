@@ -110,6 +110,14 @@ The initial GitHub run lookup returned HTTP 404 before the dispatched run became
 
 **M5.6B closed on 8 December 2026.** [Quality CI](https://github.com/Dmikko/LivingFactory/actions/runs/48151632218) passed on `4139affcccb752e952a5d364f47a91e28ce5803f`, including lint, automated tests, typecheck through build, and Playwright. The Factory workflow still lists exactly the two approved runs above, each at attempt 1.
 
+## M5.7A staging intake
+
+Apply [the refinement Compose override](../ops/cloud/compose.staging-refinement.yaml) after the staging and Actions manifests. Use a dedicated internal Docker network named `lf-staging-refinement` for the existing n8n container and staging Core. Core binds port 8082 to its address on that network and publishes no host port. Use the private origin `http://lf-staging-refinement-core:8082` in the three HTTP nodes of the [imported LF-01 workflow](https://n8n.dmikko.com/workflow/SjfAoqqzVY8kxBf3). Assign a staging-only n8n Header Auth credential with an Authorization header and the bearer from the private `refinement_bearer` file. Keep both copies out of workflow exports and Git.
+
+Set `FACTORY_REFINEMENT_ISSUE` to the operator-authored Ideas issue number. Start with `FACTORY_REFINEMENT_MODE=fixture` and substitute fixed specification JSON for the model output. In this mode the existing schema validates the payload and PostgreSQL records the successful fixture against the issue input fingerprint. The issue stays in Ideas and receives no comment during the fixture check.
+
+After explicit approval for one model request, set `FACTORY_REFINEMENT_MODE=once` and restore the original model and chain. The Core grants one persistent claim for the fixture-validated input. The workflow model caps output at 1,500 tokens and disables retries. Subsequent polls cannot request a second refinement. The installation token requests Issues write for the single repository. The listener exposes only intake, claim and refinement submission for the selected issue. Factory still requires the latest Approved label event to come from the human operator. Keep LF-02 through LF-04 inactive.
+
 ### M5.6A socket-free staging
 
 Online acceptance on 8 December 2026 used the [private staging Hub](https://staging.factory.dmikko.com/) and the [Oracle API](https://api.staging.factory.dmikko.com/readyz). Both names passed HTTPS verification. The frontend and anonymous API session, Live state and Live events returned HTTP 401. API health and readiness returned 200, and a callback with invalid OAuth state returned 403.

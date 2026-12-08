@@ -19,6 +19,8 @@ export const states = [
   "Done",
 ] as const;
 type State = (typeof states)[number];
+export type RefinementMode = "fixture" | "once";
+const intakeStates = ["Ideas", "Refining", "Ready for approval"] as const;
 const bounded = z.string().trim().min(1).max(450);
 export const specification = z
   .object({
@@ -82,6 +84,8 @@ type Case = {
   attempts: Attempt[];
   manual?: boolean;
   claim?: { id: string; stamp: string; count: number; expires: number };
+  fixtureClaim?: { id: string; stamp: string; expires: number; validated?: boolean };
+  oneShotClaimed?: boolean;
   refinement?: { stamp: string; issueHash: string };
 };
 const fingerprint = (s: unknown) =>
@@ -147,6 +151,7 @@ export class Exam {
   private live: LiveFactory;
   private gh: GitHubExam;
   private verify: typeof verifyIntegration;
+  private readonly refinementMode?: RefinementMode;
   private busy = false;
   private jobs = new Map<string, Promise<void>>();
   constructor(
@@ -154,11 +159,13 @@ export class Exam {
     live: LiveFactory,
     gh: GitHubExam,
     verify = verifyIntegration,
+    refinementMode?: RefinementMode,
   ) {
     this.ledger = ledger;
     this.live = live;
     this.gh = gh;
     this.verify = verify;
+    this.refinementMode = refinementMode;
   }
   private load(i: Issue): Case {
     const row = this.ledger.db
@@ -192,13 +199,26 @@ export class Exam {
   }
   private async owned(n: number) {
     const i = await this.gh.issue(n);
-    if (i.user.id !== this.gh.operator || i.pull_request)
+    if (
+      i.user.id !== this.gh.operator ||
+      i.user.type !== "User" ||
+      i.pull_request
+    )
       throw new Conflict("Issue is outside the exam policy.");
     return i;
   }
-  async list(phase: string) {
+  async list(phase: string, issueNumber?: number) {
+    if (phase === "intake" && issueNumber !== undefined) {
+      const i = await this.owned(issueNumber);
+      const eligible = i.labels.some((label) =>
+        intakeStates.some((state) => label.name === state),
+      );
+      return i.state === "open" && eligible
+        ? [{ number: i.number }]
+        : [];
+    }
     const labels: Record<string, State[]> = {
-      intake: ["Ideas", "Refining", "Ready for approval"],
+      intake: [...intakeStates],
       dispatch: ["Approved"],
       results: ["Building"],
       qa: ["Building", "Your QA"],
@@ -214,6 +234,7 @@ export class Exam {
       ))
         if (
           i.user.id === this.gh.operator &&
+          i.user.type === "User" &&
           !i.pull_request &&
           !i.labels.some((l) => l.name === "Done")
         )
@@ -281,6 +302,36 @@ export class Exam {
       return { skip: true };
     const comments = await this.gh.comments(n),
       { context, stamp } = this.context(i, comments);
+    if (this.refinementMode === "fixture") {
+      if (op === "claim") {
+        if (
+          !has("Ideas") ||
+          (c.fixtureClaim?.stamp === stamp &&
+            (c.fixtureClaim.validated || c.fixtureClaim.expires > Date.now()))
+        )
+          return { skip: true };
+        c.fixtureClaim = {
+          id: randomUUID(),
+          stamp,
+          expires: Date.now() + 240000,
+        };
+        this.save(c);
+        return { number: n, stamp, claimId: c.fixtureClaim.id, context };
+      }
+      if (
+        !has("Ideas") ||
+        stamp !== data.stamp ||
+        !c.fixtureClaim ||
+        c.fixtureClaim.id !== data.claimId ||
+        c.fixtureClaim.stamp !== stamp ||
+        c.fixtureClaim.expires < Date.now()
+      )
+        throw new Conflict("Fixture input changed.");
+      specification.parse(data.spec);
+      c.fixtureClaim.validated = true;
+      this.save(c);
+      return { validated: true, mode: "fixture" };
+    }
     const marker = "spec-" + stamp;
     const exists = comments.some(
       (t) =>
@@ -291,6 +342,14 @@ export class Exam {
       if (exists) {
         if (has("Refining"))
           await this.label(i, "Refining", "Ready for approval");
+        return { skip: true };
+      }
+      if (
+        this.refinementMode === "once" &&
+        (c.oneShotClaimed ||
+          c.fixtureClaim?.stamp !== stamp ||
+          !c.fixtureClaim.validated)
+      ) {
         return { skip: true };
       }
       if (has("Ideas")) await this.label(i, "Ideas", "Refining");
@@ -314,6 +373,7 @@ export class Exam {
         count: (prior?.count ?? 0) + 1,
         expires: Date.now() + 240000,
       };
+      if (this.refinementMode === "once") c.oneShotClaimed = true;
       this.save(c);
       return {
         number: n,

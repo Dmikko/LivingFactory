@@ -142,7 +142,10 @@
           "value": "gpt-4.1-mini"
         },
         "options": {
-          "temperature": 0
+          "temperature": 0,
+          "maxTokens": 1500,
+          "maxRetries": 0,
+          "timeout": 60000
         }
       },
       "credentials": {
