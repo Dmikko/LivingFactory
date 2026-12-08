@@ -1,11 +1,11 @@
 # Protected staging acceptance · 2 December 2026
 
-**The private Netlify frontend and Oracle PostgreSQL are deployed. Factory OAuth and the public staging API are pending.** Release base `milestone/cloud-exam` at `772e2ac`, staging branch `milestone/protected-staging`. The application release candidate is `7a0c6af`. The M5 ledger records `a1eec6f` as completed with human review pending.
+**The protected staging Hub, GitHub OAuth and the Oracle API are online.** See the [8 December acceptance results](#m56a-socket-free-staging). Release base `milestone/cloud-exam` at `772e2ac`, staging branch `milestone/protected-staging`. The M5 ledger records `a1eec6f` as completed with human review pending.
 
 | Endpoint | Observed result |
 | --- | --- |
-| [Staging Hub](https://staging.factory.dmikko.com) | Cloudflare DNS returned NXDOMAIN. HTTPS and owner login pending. |
-| [Staging API readiness](https://api.staging.factory.dmikko.com/readyz) | DNS returned NXDOMAIN after database deployment. Caddy, public gateway, core and runner acceptance are pending. |
+| [Staging Hub](https://staging.factory.dmikko.com) | Valid HTTPS. Anonymous HTTP 401. Authorized GitHub operator reached the 3D Hub. |
+| [Staging API readiness](https://api.staging.factory.dmikko.com/readyz) | Valid HTTPS and HTTP 200. Caddy routes to the gateway and the socket-free Core. |
 | [Netlify-assigned URL](https://living-factory-staging.netlify.app) | Published staging branch at `c014d37`. Both this URL and the immutable deploy URL returned HTTP 401 without a session. The owner passed Netlify edge authentication in Vivaldi and saw “The factory API is unavailable.” |
 | [n8n](https://n8n.dmikko.com) | Authenticated workflow-management API worked. The four imports below have no active version. End-to-end connectivity with the staging core and GitHub App is pending. |
 
@@ -93,6 +93,12 @@ The existing adapter assumes local App Server stdio, worktrees and Docker mounts
 ## Owner checklist
 
 ### M5.6A socket-free staging
+
+Online acceptance on 8 December 2026 used the [private staging Hub](https://staging.factory.dmikko.com/) and the [Oracle API](https://api.staging.factory.dmikko.com/readyz). Both names passed HTTPS verification. The frontend and anonymous API session, Live state and Live events returned HTTP 401. API health and readiness returned 200, and a callback with invalid OAuth state returned 403.
+
+The authorized GitHub operator reached the 3D Hub in Chrome. Demo changed to paused and back to running. The Live goal and retained revision `501bd50e24ee` opened with the expected changed files. Gateway logs showed a new browser request to `/api/live/events` after restarting only Core, and the same browser returned to the online Live workspace without a refresh. A separate Core probe verified `Last-Event-ID` replay before and after restart, the historical goal diff and the still-pending human review of `a1eec6f`.
+
+The import verified 276 events, four revisions, one goal and every other imported row against the SQLite snapshot. The application deployment uses ARM64 Core image `sha256:902fb4dfb5810b5e7c699844256ad75671d9143be75ef597c2c7fd456f01292f` and gateway image `sha256:5ba30772aea76d5a1f3c6fdcdd1a967989de40eec01d056412a89212a6e68716`. Both Caddy routes for existing services returned HTTP 200 after the staging route was loaded.
 
 Use [the staging Compose manifest](../ops/cloud/compose.staging.yaml) on Oracle. Core has only internal control and staging database networks and mounts the historical Git checkout read-only. The gateway also joins `lf-staging-edge` under the alias `lf-staging-gateway`. Neither service publishes a host port. Use the existing staging PostgreSQL application role and a private `database_url` file. Core and Gateway share a randomly generated `core_token` file, and only Gateway mounts `oauth_secret`. Bind-mounted secret files must be readable by the container's node UID and stored in the owner-only staging directory. The dedicated GitHub App's OAuth client ID and operator ID are in the staging env example.
 
