@@ -1,0 +1,81 @@
+name: Factory offline execution
+run-name: Factory offline ${{ inputs.run_id }} ${{ inputs.approval }}
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        required: true
+        type: string
+      approval:
+        required: true
+        type: string
+      base_sha:
+        required: true
+        type: string
+      workflow_sha:
+        required: true
+        type: string
+      expires:
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: factory-offline-staging
+  cancel-in-progress: false
+jobs:
+  execute:
+    if: github.event_name == 'workflow_dispatch' && github.sha == inputs.workflow_sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Validate dispatch envelope
+        env:
+          FACTORY_RUN: ${{ inputs.run_id }}
+          FACTORY_APPROVAL: ${{ inputs.approval }}
+          FACTORY_BASE: ${{ inputs.base_sha }}
+          FACTORY_EXPIRY: ${{ inputs.expires }}
+        run: |
+          [[ "$FACTORY_RUN" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
+          [[ "$FACTORY_APPROVAL" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$FACTORY_BASE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$FACTORY_EXPIRY" =~ ^[0-9]{10}$ ]]
+          (( FACTORY_EXPIRY > $(date +%s) ))
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: trusted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.base_sha }}
+          fetch-depth: 0
+          path: candidate
+      - name: Build trusted images
+        working-directory: trusted
+        env:
+          FACTORY_EXPIRY: ${{ inputs.expires }}
+        run: |
+          remaining=$(( FACTORY_EXPIRY - $(date +%s) ))
+          (( remaining > 0 ))
+          timeout "${remaining}s" bash -ec '
+            docker build --target agent -f ops/cloud/Dockerfile -t living-factory-agent:5.5 .
+            docker build -f ops/verification.Dockerfile -t living-factory-verifier:m3 .'
+      - name: Run App Server and independently verify revision
+        working-directory: candidate
+        env:
+          FACTORY_RUN: ${{ inputs.run_id }}
+          FACTORY_APPROVAL: ${{ inputs.approval }}
+          FACTORY_BASE: ${{ inputs.base_sha }}
+          FACTORY_EXPIRY: ${{ inputs.expires }}
+        run: |
+          remaining=$(( FACTORY_EXPIRY - $(date +%s) ))
+          (( remaining > 0 ))
+          timeout "${remaining}s" node ../trusted/scripts/probe-ephemeral-runner.mjs "$RUNNER_TEMP/factory-receipt"
+      - name: Publish verified result
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: factory-receipt-${{ inputs.run_id }}
+          path: ${{ runner.temp }}/factory-receipt/*
+          if-no-files-found: error
+          retention-days: 1
