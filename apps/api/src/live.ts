@@ -403,8 +403,29 @@ export class LiveFactory {
     }
     this.active.controller.abort("cancelled");
   }
+  recoverActions(taskId: string, runId: string, githubId: number) {
+    const task = this.task(taskId);
+    const run = this.current(task);
+    if (run.id !== runId || run.remote?.githubId !== githubId)
+      throw new Conflict("Recovery must identify the exact persisted Factory and GitHub runs.");
+    if (run.status === "completed" || run.status === "verifying") return;
+    if (!this.remote?.supports(task) || this.occupied || run.status !== "failed" ||
+        run.decision !== "approved" || !run.remote.dispatchRequested ||
+        run.remote.stopped || run.revisionId ||
+        !["GitHub Actions request failed (404).",
+          "GitHub Actions GET /actions/runs/" + githubId + " failed (404)."].includes(run.error ?? ""))
+      throw new Conflict("Only an approved offline Actions run stopped by a lookup 404 can be recovered.");
+    run.status = "verifying";
+    run.ended = undefined;
+    run.error = undefined;
+    task.status = "reviewing";
+    this.activity(task, "Recovering the completed Actions result for run " + githubId + ".");
+    this.notify();
+    this.watchRemote(task, run);
+  }
   private watchRemote(task: Task, run: Execution) {
     const remote = run.remote!;
+    const recovery = run.status === "verifying";
     const controller = new AbortController();
     const persist = (activity?: string) => {
       if (activity) this.activity(task, activity);
@@ -417,12 +438,17 @@ export class LiveFactory {
       if (Date.now() >= remote.deadline && !remote.githubId)
         remote.stopped ??= "timed_out";
       const remaining = remote.deadline - Date.now();
-      const timer = remaining > 0 ? setTimeout(() => {
+      const timer = !recovery && remaining > 0 ? setTimeout(() => {
         remote.stopped ??= "timed_out";
         persist("Actions wall-clock deadline reached.");
       }, remaining) : undefined;
       try {
-        await this.remote!.run(this.ledger, this.repo, task, run, controller.signal, persist);
+        if (recovery) {
+          await this.remote!.reconcileCompleted(this.ledger, this.repo, task, run, controller.signal);
+          persist("Independently verified revision and test receipt retained.");
+        } else {
+          await this.remote!.run(this.ledger, this.repo, task, run, controller.signal, persist);
+        }
         if (!controller.signal.aborted)
           this.finish(task, remote.stopped ?? "completed");
       } catch (error) {

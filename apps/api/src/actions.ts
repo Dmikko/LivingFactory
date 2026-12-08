@@ -35,6 +35,13 @@ export const offlineInstruction = "Run the offline Codex App Server proof.";
 export const offlineTest = "examples/queue-board/queue.test.mjs";
 export const offlineMarker = "runner-proof/probe";
 export const actionsIdentityMismatch = "GitHub Actions run identity does not match approval.";
+export class ActionsHttpError extends Error {
+  readonly status: number;
+  constructor(method: string, path: string, status: number) {
+    super("GitHub Actions " + method + " " + path.split("?")[0] + " failed (" + status + ").");
+    this.status = status;
+  }
+}
 export const offlineReceipt = z.object({
   runId: z.uuid(),
   approval: digest,
@@ -76,7 +83,7 @@ export class GitHubActions {
   private config: ActionsConfig;
   private fetch: typeof fetch;
 
-  private async token() {
+  private async token(signal?: AbortSignal) {
     if (this.cached && this.cached.expires > Date.now()) return this.cached.token;
     const now = Math.floor(Date.now() / 1000);
     const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -91,7 +98,7 @@ export class GitHubActions {
         permissions: { actions: "write", contents: "read" },
       }),
       redirect: "error",
-      signal: AbortSignal.timeout(10000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
     });
     if (!response.ok) throw Error("GitHub Actions authorization failed (" + response.status + ").");
     const data = z.object({
@@ -102,21 +109,21 @@ export class GitHubActions {
     return data.token;
   }
 
-  private async request(path: string, method = "GET", data?: object, redirect: RequestRedirect = "error") {
+  private async request(path: string, method = "GET", data?: object, redirect: RequestRedirect = "error", signal?: AbortSignal) {
     const response = await this.fetch(api + "/repos/" + this.config.repo + path, {
       method,
       body: data && JSON.stringify(data),
       headers: {
-        authorization: "Bearer " + await this.token(),
+        authorization: "Bearer " + await this.token(signal),
         accept: "application/vnd.github+json",
         "content-type": "application/json",
         "x-github-api-version": "2026-03-10",
       },
       redirect,
-      signal: AbortSignal.timeout(10000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
     });
     if (!response.ok && !(redirect === "manual" && response.status === 302))
-      throw Error("GitHub Actions request failed (" + response.status + ").");
+      throw new ActionsHttpError(method, path, response.status);
     return response;
   }
 
@@ -171,8 +178,10 @@ export class GitHubActions {
     return matches[0]?.id;
   }
 
-  async get(runId: string, state: RemoteRun, remoteId: number) {
-    const run = runInput.parse(await (await this.request("/actions/runs/" + id.parse(remoteId))).json());
+  async get(runId: string, state: RemoteRun, remoteId: number, signal?: AbortSignal) {
+    const run = runInput.parse(await (await this.request(
+      "/actions/runs/" + id.parse(remoteId), "GET", undefined, "error", signal,
+    )).json());
     if (run.id !== remoteId || run.workflow_id !== state.workflowId ||
         run.repository.id !== this.config.repoId || run.head_repository.id !== this.config.repoId ||
         run.actor.id !== this.config.bot || run.head_sha !== state.workflowSha ||

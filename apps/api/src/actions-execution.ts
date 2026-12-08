@@ -4,12 +4,38 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Execution, Task } from "@factory/contracts";
-import { GitHubActions, actionsIdentityMismatch, offlineInstruction, offlineMarker, offlineReceipt, offlineTest, waitForActions } from "./actions.ts";
+import { ActionsHttpError, GitHubActions, actionsIdentityMismatch, offlineInstruction, offlineMarker, offlineReceipt, offlineTest, waitForActions } from "./actions.ts";
 import type { Ledger } from "./ledger.ts";
 import { plumbing, renderTree, retainRevision } from "./revision.ts";
 
 const exec = promisify(execFile);
+
+export async function awaitRunVisibility<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  deadline: number,
+  signal: AbortSignal,
+) {
+  const end = Math.min(deadline, Date.now() + 30000);
+  let backoff = 1000;
+  let missing: ActionsHttpError | undefined;
+  while (Date.now() < end) {
+    signal.throwIfAborted();
+    const timeout = AbortSignal.timeout(Math.max(1, end - Date.now()));
+    try {
+      return await read(AbortSignal.any([signal, timeout]));
+    } catch (error) {
+      if (timeout.aborted && missing) throw missing;
+      if (!(error instanceof ActionsHttpError) || error.status !== 404) throw error;
+      missing = error;
+      if (Date.now() + backoff >= end) break;
+      await sleep(backoff, undefined, { signal });
+      backoff = Math.min(backoff * 2, 8000);
+    }
+  }
+  throw missing ?? Error("GitHub Actions lookup deadline reached.");
+}
 
 export class ActionsExecution {
   private github: GitHubActions;
@@ -70,7 +96,12 @@ export class ActionsExecution {
         else if (remote.stopped && Date.now() >= remote.deadline) return;
       }
       if (remote.githubId) {
-        const job = await this.github.get(run.id, remote, remote.githubId).catch((error: unknown) => {
+        const githubId = remote.githubId;
+        const read = (lookupSignal: AbortSignal) => this.github.get(run.id, remote, githubId, lookupSignal);
+        const lookup = !remote.stopped && Date.now() < remote.deadline
+          ? awaitRunVisibility(read, remote.deadline, signal)
+          : read(signal);
+        const job = await lookup.catch((error: unknown) => {
           if (error instanceof Error && error.message === actionsIdentityMismatch && ++identityChecks < 4)
             return undefined;
           throw error;
@@ -82,10 +113,11 @@ export class ActionsExecution {
         identityChecks = 0;
         if (job.status === "completed") {
           if (remote.stopped) return;
-          if (job.conclusion !== "success") throw Error("GitHub Actions concluded: " + job.conclusion);
-          const seconds = await this.github.verifiedJob(remote.githubId, remote.deadline);
-          await this.accept(ledger, repo, task, run, remote.githubId, signal);
-          remote.runnerSeconds = seconds;
+          this.requireSuccess(job);
+          run.status = "verifying";
+          task.status = "reviewing";
+          persist("Validating the completed Actions artifact.");
+          await this.storeCompleted(ledger, repo, task, run, githubId, signal);
           persist("Independently verified revision and test receipt retained.");
           return;
         }
@@ -109,6 +141,30 @@ export class ActionsExecution {
       }
       await waitForActions(signal);
     }
+  }
+
+  private requireSuccess(job: { status: string; conclusion: string | null }) {
+    if (job.status !== "completed" || job.conclusion !== "success")
+      throw Error("GitHub Actions concluded: " + (job.conclusion ?? job.status));
+  }
+
+  async reconcileCompleted(ledger: Ledger, repo: string, task: Task, run: Execution, signal: AbortSignal) {
+    const remote = run.remote;
+    if (!remote?.dispatchRequested || !remote.githubId || remote.stopped || run.decision !== "approved")
+      throw Error("Recovery requires an already approved, dispatched Actions run.");
+    const githubId = remote.githubId;
+    const job = await awaitRunVisibility(
+      (lookupSignal) => this.github.get(run.id, remote, githubId, lookupSignal),
+      Date.now() + 30000, signal,
+    );
+    this.requireSuccess(job);
+    await this.storeCompleted(ledger, repo, task, run, githubId, signal);
+  }
+
+  private async storeCompleted(ledger: Ledger, repo: string, task: Task, run: Execution, githubId: number, signal: AbortSignal) {
+    const seconds = await this.github.verifiedJob(githubId, run.remote!.deadline);
+    await this.accept(ledger, repo, task, run, githubId, signal);
+    run.remote!.runnerSeconds = seconds;
   }
 
   private async accept(ledger: Ledger, repo: string, task: Task, run: Execution, githubId: number, signal: AbortSignal) {

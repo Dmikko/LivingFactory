@@ -3,6 +3,7 @@ services:
     environment:
       FACTORY_ACTIONS_TAG: ${FACTORY_ACTIONS_TAG:?reviewed workflow tag required}
       FACTORY_ACTIONS_SHA: ${FACTORY_ACTIONS_SHA:?reviewed workflow SHA required}
+      FACTORY_ACTIONS_RECOVERY: ${FACTORY_ACTIONS_RECOVERY:-}
       GITHUB_REPOSITORY: ${GITHUB_REPOSITORY:?}
       GITHUB_REPO_ID: ${GITHUB_REPO_ID:?}
       GITHUB_BOT_ID: ${GITHUB_BOT_ID:?}

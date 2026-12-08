@@ -30,5 +30,16 @@ if (remote) {
 }
 await hub.listen({ host: "0.0.0.0", port: 8081 });
 if (remote) void live.checkRemote();
+const recovery = process.env.FACTORY_ACTIONS_RECOVERY;
+if (recovery) {
+  try {
+    const [task, run, github, extra] = recovery.split("/");
+    if (!task || !run || !/^\d+$/.test(github ?? "") || extra !== undefined)
+      throw Error("Provide the task ID, run ID and GitHub job ID for recovery.");
+    live.recoverActions(task, run, Number(github));
+  } catch (error) {
+    hub.log.error({ message: error.message }, "Actions recovery request rejected");
+  }
+}
 process.once("SIGTERM", () => hub.close());
 process.once("SIGINT", () => hub.close());
