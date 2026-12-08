@@ -1,0 +1,142 @@
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type { Execution, Task } from "@factory/contracts";
+import { GitHubActions, offlineInstruction, offlineMarker, offlineReceipt, offlineTest, waitForActions } from "./actions.ts";
+import type { Ledger } from "./ledger.ts";
+import { plumbing, renderTree, retainRevision } from "./revision.ts";
+
+const exec = promisify(execFile);
+
+export class ActionsExecution {
+  private github: GitHubActions;
+  ready = false;
+  constructor(github: GitHubActions) {
+    this.github = github;
+  }
+
+  async check() {
+    try {
+      await this.github.ready();
+      this.ready = true;
+    } catch {
+      this.ready = false;
+    }
+    return this.ready;
+  }
+
+  supports(task: Task) {
+    return !task.exam && !task.goal && task.execution?.instructions === offlineInstruction &&
+      task.execution.testFile === offlineTest && !task.execution.runs.at(-1)?.followUp;
+  }
+
+  async run(
+    ledger: Ledger,
+    repo: string,
+    task: Task,
+    run: Execution,
+    signal: AbortSignal,
+    persist: (activity?: string) => void,
+  ) {
+    const remote = run.remote!;
+    if (!remote.dispatchRequested) {
+      await plumbing(repo, ["cat-file", "-e", run.base + "^{commit}"]);
+      if ((await plumbing(repo, ["ls-tree", run.base, "--", offlineMarker])).trim())
+        throw Error("The offline proof marker already exists at the approved base.");
+      const trusted = await this.github.ready();
+      signal.throwIfAborted();
+      if (remote.stopped) return;
+      Object.assign(remote, trusted, { dispatchRequested: true });
+      persist("Actions dispatch requested for the approved base.");
+      try {
+        remote.githubId = await this.github.dispatch(run.id, run.base, remote);
+        persist();
+      } catch {
+        persist("Dispatch reply unavailable. Reconciling by approval ID.");
+      }
+    }
+    let cancelSent = false;
+    let cancellationChecks = 0;
+    while (true) {
+      signal.throwIfAborted();
+      if (!remote.githubId) {
+        remote.githubId = await this.github.find(run.id, remote);
+        if (remote.githubId)
+          persist("GitHub Actions run " + remote.githubId + " identified.");
+        else if (remote.stopped && Date.now() >= remote.deadline) return;
+      }
+      if (remote.githubId) {
+        const job = await this.github.get(run.id, remote, remote.githubId);
+        if (job.status === "completed") {
+          if (remote.stopped) return;
+          if (job.conclusion !== "success") throw Error("GitHub Actions concluded: " + job.conclusion);
+          const seconds = await this.github.verifiedJob(remote.githubId);
+          await this.accept(ledger, repo, task, run, remote.githubId, signal);
+          remote.runnerSeconds = seconds;
+          persist("Independently verified revision and test receipt retained.");
+          return;
+        }
+        if (remote.stopped) {
+          if (!cancelSent) {
+            await this.github.cancel(run.id, remote, remote.githubId);
+            cancelSent = true;
+            persist("Cancellation requested from GitHub Actions.");
+          }
+          if (++cancellationChecks >= 10)
+            throw Error("GitHub has not confirmed cancellation. The hosted job remains bounded by its timeout.");
+        }
+        if (!remote.stopped && job.status === "in_progress" && run.status === "starting") {
+          run.status = "running";
+          task.status = "working";
+          task.progress = 25;
+          persist("GitHub-hosted runner started.");
+        }
+      }
+      await waitForActions(signal);
+    }
+  }
+
+  private async accept(ledger: Ledger, repo: string, task: Task, run: Execution, githubId: number, signal: AbortSignal) {
+    const temp = await mkdtemp(join(tmpdir(), "factory-actions-"));
+    try {
+      const archive = join(temp, "receipt.zip");
+      await writeFile(archive, await this.github.artifact(run.id, githubId));
+      const readEntry = async (name: string) => (await exec("unzip", ["-p", archive, name], {
+        encoding: "buffer", timeout: 5000, maxBuffer: 65536,
+      })).stdout;
+      const receipt = offlineReceipt.parse(JSON.parse((await readEntry("receipt.json")).toString()));
+      const bytes = await readEntry("revision.bundle");
+      if (receipt.runId !== run.id || receipt.approval !== run.remote?.approval ||
+          receipt.githubRunId !== githubId || receipt.base !== run.base ||
+          receipt.tests !== receipt.passed ||
+          createHash("sha256").update(bytes).digest("hex") !== receipt.sha256)
+        throw Error("Actions receipt does not match the approved execution.");
+      const bundle = join(temp, "revision.bundle");
+      await writeFile(bundle, bytes);
+      const bundleHead = (await plumbing(repo, ["bundle", "list-heads", bundle])).trim();
+      if (bundleHead !== receipt.revision + " HEAD")
+        throw Error("Unexpected Actions bundle head.");
+      await plumbing(repo, ["bundle", "unbundle", bundle]);
+      const ancestry = (await plumbing(repo, ["rev-list", "--parents", "-n", "1", receipt.revision])).trim();
+      const diff = (await plumbing(repo, ["diff-tree", "--no-commit-id", "--name-status", "-r", receipt.base, receipt.revision])).trim();
+      const file = (await plumbing(repo, ["ls-tree", receipt.revision, "--", offlineMarker])).trim();
+      if (ancestry !== receipt.revision + " " + run.base || diff !== "A\t" + offlineMarker ||
+          !file.startsWith("100644 blob ") || await plumbing(repo, ["show", receipt.revision + ":" + offlineMarker]) !== "ok")
+        throw Error("Remote revision exceeded the offline proof scope.");
+      const tree = (await plumbing(repo, ["rev-parse", receipt.revision + "^{tree}"])).trim();
+      const review = await renderTree(repo, run.id, run.base, run.base, tree);
+      signal.throwIfAborted();
+      if (run.remote!.stopped) return;
+      await retainRevision(ledger, repo, task.id, run, review);
+      run.files = [offlineMarker];
+      run.revisionId = review.revision;
+      run.remote!.revision = receipt.revision;
+      run.verification = { file: offlineTest, exitCode: 0, tests: receipt.tests, passed: receipt.passed };
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  }
+}

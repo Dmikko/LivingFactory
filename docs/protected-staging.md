@@ -92,6 +92,18 @@ The existing adapter assumes local App Server stdio, worktrees and Docker mounts
 
 ## Owner checklist
 
+### M5.6B GitHub Actions acceptance
+
+The staging Core uses the Actions adapter only with the [Actions Compose override](../ops/cloud/compose.staging-actions.yaml). The ordinary staging manifest stays socket-free and without Actions credentials. The adapter verifies its repository-scoped GitHub App token, trusted tag and workflow file on the default branch before reporting ready.
+
+1. In **GitHub → Settings → Developer settings → GitHub Apps → living-factory-staging-dmikko → Permissions & events**, approve **Actions: Read and write** under repository permissions. Review the permission update for installation `187596827`. The app token requests only Actions write and Contents read for the installed repository.
+2. Review [the dispatch workflow](../.github/workflows/factory-offline.yml) into the existing default branch `milestone/review-integration`. Keep the workflow file identical on the reviewed staging commit. Set `FACTORY_ACTIONS_TAG` to a lightweight `factory-runner-v*` tag on that commit and `FACTORY_ACTIONS_SHA` to its exact 40-character commit SHA. Copy the App PEM to the private staging secrets directory as `github_app_key` for the node UID. Give that UID write access to the staging Git object store for receipt retention.
+3. Use the existing Live task form with instructions exactly `Run the offline Codex App Server proof.` and test file `examples/queue-board/queue.test.mjs`. Approve its exact run in the Hub. This acceptance profile creates only `runner-proof/probe`, runs no model turn, and expires within the existing task wall-clock limit.
+
+Core pulls results through GitHub's authenticated REST API, checking the repository, workflow ID, approved SHA, App bot, unique approval hash and first attempt. It requires the trusted job's independent verifier and upload steps to pass, then verifies the artifact digest, bundle commit ancestry, changed path and marker bytes. No inbound result endpoint or callback credentials are required. The immutable approval is persisted before issuing the dispatch, so a lost response triggers lookup instead of a second dispatch.
+
+Live acceptance and the first actual hosted duration remain pending until the workflow is on the default branch and the App permission is active.
+
 ### M5.6A socket-free staging
 
 Online acceptance on 8 December 2026 used the [private staging Hub](https://staging.factory.dmikko.com/) and the [Oracle API](https://api.staging.factory.dmikko.com/readyz). Both names passed HTTPS verification. The frontend and anonymous API session, Live state and Live events returned HTTP 401. API health and readiness returned 200, and a callback with invalid OAuth state returned 403.

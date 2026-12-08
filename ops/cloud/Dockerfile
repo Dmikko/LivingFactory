@@ -17,7 +17,7 @@ USER node
 CMD ["node","scripts/cloud-gateway.mjs"]
 FROM app AS staging-core
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates unzip && rm -rf /var/lib/apt/lists/*
 USER node
 CMD ["node","scripts/staging-core.mjs"]
 FROM app AS core

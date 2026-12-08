@@ -109,6 +109,24 @@ export function ExecutionDetails({
           <dl>
             <dt>Run ID</dt>
             <dd>{r.id}</dd>
+            {r.remote?.githubId && (
+              <>
+                <dt>GitHub Actions run</dt>
+                <dd>{r.remote.githubId}</dd>
+                {r.remote.runnerSeconds !== undefined && (
+                  <>
+                    <dt>Hosted runner duration</dt>
+                    <dd>{r.remote.runnerSeconds} s</dd>
+                  </>
+                )}
+              </>
+            )}
+            {r.remote?.revision && (
+              <>
+                <dt>Verified commit</dt>
+                <dd>{r.remote.revision}</dd>
+              </>
+            )}
             <dt>Approval</dt>
             <dd>
               {r.decision ?? "Pending"}

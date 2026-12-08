@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { eventSchema, islands, liveInput } from "@factory/contracts";
@@ -17,6 +17,7 @@ import { baseCommit, changedFiles, checkout, worktreeFor } from "./worktree.ts";
 import { snapshot, retainRevision } from "./revision.ts";
 import type { Feedback } from "@factory/contracts";
 import { RingStore } from "./factory.ts";
+import type { ActionsExecution } from "./actions-execution.ts";
 
 const budget = z.object({
   maxWallSecondsPerTask: z.number().positive().max(3600),
@@ -44,6 +45,7 @@ export class LiveFactory {
   readonly repo: string;
   readonly executionAvailable: boolean;
   private adapter: CodexAppServerAdapter;
+  private remote?: ActionsExecution;
   private active?: {
     id: string;
     controller: AbortController;
@@ -55,10 +57,12 @@ export class LiveFactory {
     adapter: CodexAppServerAdapter = new LocalCodex(),
     policy = limits,
     executionAvailable = true,
+    remote?: ActionsExecution,
   ) {
     this.ledger = ledger;
     this.repo = repo;
     this.executionAvailable = executionAvailable;
+    this.remote = remote;
     this.adapter = adapter;
     this.policy = budget.parse(policy);
     this.state = ledger.load("live") ?? {
@@ -70,10 +74,13 @@ export class LiveFactory {
       agents: islands.map((i) => ({ id: i.id, status: "idle", taskId: null })),
       events: [],
     };
+    this.state.runnerStatus = executionAvailable ? "ready" : "unavailable";
     this.state.events.forEach((e) => this.store.append(e));
     for (const t of this.state.tasks) {
       const run = this.current(t);
-      if (transient(run.status))
+      if (transient(run.status) && run.remote && this.remote && !this.active)
+        this.watchRemote(t, run);
+      else if (transient(run.status))
         this.finish(
           t,
           "interrupted",
@@ -90,9 +97,26 @@ export class LiveFactory {
     return t;
   }
   private notify(feedbackRevision?: string) {
+    if (this.executionAvailable || this.remote) {
+      const active = this.state.tasks.some((task) => transient(this.current(task).status));
+      const latest = this.state.tasks.flatMap((task) => task.execution?.runs ?? [])
+        .filter((run) => run.decided && run.ended)
+        .sort((a, b) => b.ended!.localeCompare(a.ended!))[0];
+      this.state.runnerStatus = active
+        ? "running"
+        : latest?.status === "failed" || latest?.status === "timed_out"
+          ? "blocked"
+          : this.executionAvailable || this.remote?.ready ? "ready" : "unavailable";
+    }
     this.state.events = this.store.after(0);
     this.ledger.save(this.state, feedbackRevision);
     for (const f of this.listeners) f();
+  }
+  async checkRemote() {
+    if (this.remote) {
+      await this.remote.check();
+      this.notify();
+    }
   }
   private append(t: Task, input: EventInput) {
     const event = eventSchema.parse({
@@ -305,13 +329,31 @@ export class LiveFactory {
     this.notify();
   }
   approve(id: string, runId: string, deadline?: number) {
-    if (!this.executionAvailable) throw new Conflict(runnerUnavailable);
+    if (!this.executionAvailable && !this.remote?.ready)
+      throw new Conflict(runnerUnavailable);
     const t = this.task(id),
       run = this.current(t);
     if (this.occupied || run.status !== "pending" || run.id !== runId)
       throw new Conflict(
         "This run is no longer pending or another live run is active.",
       );
+    if (this.remote) {
+      if (!this.remote.supports(t))
+        throw new Conflict("This staging runner currently accepts only the offline App Server proof.");
+      const expires = Math.min(deadline ?? Infinity, Date.now() + this.policy.maxWallSecondsPerTask * 1000);
+      const approval = createHash("sha256").update(JSON.stringify([
+        t.id, run.id, run.base, expires, t.execution!.instructions, t.execution!.testFile,
+      ])).digest("hex");
+      run.remote = { approval, workflowId: 0, workflowSha: "", deadline: expires };
+      run.status = "starting";
+      run.decision = "approved";
+      run.decided = new Date().toISOString();
+      t.status = "queued";
+      this.activity(t, "Start approved · requesting isolated GitHub Actions runner.");
+      this.notify();
+      this.watchRemote(t, run);
+      return;
+    }
     Object.assign(run, worktreeFor(this.repo, run.id), {
       status: "starting",
       decision: "approved",
@@ -342,7 +384,44 @@ export class LiveFactory {
     }
     if (this.active?.id !== id || !transient(run.status))
       throw new Conflict("This run is no longer active.");
+    if (run.remote) {
+      run.remote.stopped = "cancelled";
+      this.activity(t, "Operator requested Actions cancellation.");
+      this.notify();
+      return;
+    }
     this.active.controller.abort("cancelled");
+  }
+  private watchRemote(task: Task, run: Execution) {
+    const remote = run.remote!;
+    const controller = new AbortController();
+    const persist = (activity?: string) => {
+      if (activity) this.activity(task, activity);
+      if (run.status === "running" && task.progress === 25 &&
+          !this.state.agents.some((agent) => agent.taskId === task.id))
+        this.station(task, "development", "working");
+      this.notify();
+    };
+    const done = (async () => {
+      if (Date.now() >= remote.deadline) remote.stopped ??= "timed_out";
+      const timer = setTimeout(() => {
+        remote.stopped ??= "timed_out";
+        persist("Actions wall-clock deadline reached.");
+      }, Math.max(0, remote.deadline - Date.now()));
+      try {
+        await this.remote!.run(this.ledger, this.repo, task, run, controller.signal, persist);
+        if (!controller.signal.aborted)
+          this.finish(task, remote.stopped ?? "completed");
+      } catch (error) {
+        if (!controller.signal.aborted)
+          this.finish(task, "failed", error instanceof Error && !("cmd" in error) && !(error instanceof z.ZodError)
+            ? error.message.slice(0, 350) : "Actions execution could not be verified.");
+      } finally {
+        clearTimeout(timer);
+        this.active = undefined;
+      }
+    })();
+    this.active = { id: task.id, controller, done };
   }
   async close() {
     this.active?.controller.abort("interrupted");

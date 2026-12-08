@@ -176,7 +176,19 @@ export interface RevisionEntry {
   commit: string;
   created: string;
 }
+export interface RemoteRun {
+  approval: string;
+  workflowId: number;
+  workflowSha: string;
+  deadline: number;
+  dispatchRequested?: boolean;
+  githubId?: number;
+  stopped?: "cancelled" | "timed_out";
+  revision?: string;
+  runnerSeconds?: number;
+}
 export interface Execution {
+  remote?: RemoteRun;
   examResult?: { kind: "done" | "question" | "stuck"; message: string };
   revisionId?: string;
   followUp?: Feedback & {
@@ -258,6 +270,7 @@ export interface Agent {
 }
 export interface FactoryState {
   mode: "demo" | "live";
+  runnerStatus?: "unavailable" | "ready" | "running" | "blocked";
   paused: boolean;
   runId: string;
   sequence: number;

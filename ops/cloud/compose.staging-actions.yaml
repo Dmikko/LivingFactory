@@ -1,0 +1,19 @@
+services:
+  core:
+    environment:
+      FACTORY_ACTIONS_TAG: ${FACTORY_ACTIONS_TAG:?reviewed workflow tag required}
+      FACTORY_ACTIONS_SHA: ${FACTORY_ACTIONS_SHA:?reviewed workflow SHA required}
+      GITHUB_REPOSITORY: ${GITHUB_REPOSITORY:?}
+      GITHUB_REPO_ID: ${GITHUB_REPO_ID:?}
+      GITHUB_BOT_ID: ${GITHUB_BOT_ID:?}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:?}
+      GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:?}
+      GITHUB_PRIVATE_KEY_FILE: /run/secrets/github_app_key
+    volumes:
+      - ${FACTORY_STAGING_REPO:?}:/workspace:rw
+    secrets: [github_app_key]
+    networks: [actions_outbound]
+networks:
+  actions_outbound: {}
+secrets:
+  github_app_key: {file: "${FACTORY_SECRETS_DIR:?}/github_app_key"}
