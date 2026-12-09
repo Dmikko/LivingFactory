@@ -49,12 +49,12 @@ function refinementFixture() {
       else issue.labels = issue.labels.filter(({ name }) => name !== decodeURIComponent(path.split("/").at(-1)!));
     }),
     comment: vi.fn(async (_number: number, tag: string, body: string) => {
-      comments.push({ id: 1, body: "<!-- lf:" + tag + " -->\n" + body, user: { id: 10 }, created_at: "", updated_at: "" });
+      comments.push({ id: (comments.at(-1)?.id ?? 0) + 1, body: "<!-- lf:" + tag + " -->\n" + body, user: { id: 10 }, created_at: "", updated_at: "" });
     }),
   };
   const ledger = new Ledger(":memory:");
   const live = new LiveFactory(ledger, ".", undefined, undefined, false);
-  const instance = (mode: "fixture" | "once") =>
+  const instance = (mode: "fixture" | "once" | "feedback") =>
     new Exam(ledger, live, github as unknown as GitHubExam, undefined, mode);
   return { issue, comments, github, instance };
 }
@@ -100,17 +100,16 @@ it("validates the fixture without GitHub writes and submits one real specificati
   expect(issue.labels).toEqual([{ name: "Ready for approval" }]);
 });
 
-async function recoveryFixture() {
+async function recoveryFixture(previous = spec, questions = [
+  "First question?", "Second question?", "Third question?", "Fourth question?",
+]) {
   const fixture = refinementFixture();
   const { issue, instance } = fixture;
   const preview = instance("fixture");
   const previewClaim = await preview.action(issue.number, "claim");
   await preview.action(issue.number, "refined", { ...previewClaim, spec });
   const claim = await instance("once").action(issue.number, "claim");
-  const original = {
-    ...spec,
-    questions: ["First question?", "Second question?", "Third question?", "Fourth question?"],
-  };
+  const original = { ...previous, questions };
   const outputHash = createHash("sha256").update(JSON.stringify(original)).digest("hex");
   const manifest = {
     issueId: issue.id,
@@ -182,4 +181,120 @@ it("reconciles an interrupted comment POST only after the original marker is vis
   } finally {
     clock.mockRestore();
   }
+});
+
+const clarifications = [
+  "Preserve existing input validation and RangeError.",
+  "No localization.",
+  "No styling changes.",
+  "Reuse queueText().",
+];
+const feedback = "/refine\n" + clarifications.join("\n");
+
+async function feedbackFixture() {
+  const original = {
+    what: "Display 99+ tasks waiting for queue counts of 100 or more.",
+    why: "Keep large queue captions concise.",
+    constraints: "Limit the change to queue count formatting and its existing test.",
+    acceptance: ["Counts 0–99 retain the current output.", "Counts of 100 or more display 99+ tasks waiting."],
+    paths: ["examples/queue-board/queue.mjs", "examples/queue-board/queue.test.mjs"],
+    testFile: "examples/queue-board/queue.test.mjs",
+    questions: [],
+  };
+  const fixture = await recoveryFixture(original, [
+    "How should invalid counts be handled?",
+    "Should the caption be localized?",
+    "Are styling changes required?",
+    "Which formatter should be used?",
+  ]);
+  const { issue, instance, manifest } = fixture;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 240001);
+  try {
+    await instance("once").recoverRefinement(issue.number, manifest);
+  } finally {
+    clock.mockRestore();
+  }
+  return fixture;
+}
+
+it("passes the owner’s answers and prior specification through intake and publishes one validated feedback revision", async () => {
+  const { issue, comments, github, instance, manifest } = await feedbackFixture();
+  const original = comments[0].body;
+  github.request.mockClear();
+  const listener = stagingRefinement(instance("feedback"), issue.number, bearer);
+  try {
+    const post = (operation: "claim" | "refined", payload?: object) =>
+      listener.inject({ url: "/v1/issues/7/" + operation, method: "POST", headers, payload });
+    expect((await post("claim")).json()).toEqual({ skip: true });
+    comments.push({ id: 2, body: feedback, user: { id: 40, type: "User" }, created_at: "2026-01-01", updated_at: "2026-01-01" });
+    expect((await post("claim")).json()).toEqual({ skip: true });
+    const owner = { id: 3, body: clarifications.join("\n"), user: { id: 9, type: "User" }, created_at: "2026-01-01", updated_at: "2026-01-01" };
+    comments.push(owner);
+    expect((await post("claim")).json()).toEqual({ skip: true });
+    owner.body = feedback;
+    const claim = (await post("claim")).json();
+    expect(claim.context.previous).toEqual(manifest.spec);
+    expect(claim.context.answers.at(-1).text).toBe(feedback);
+    expect((await post("claim")).json()).toEqual({ skip: true });
+    const revised = {
+      ...manifest.spec,
+      constraints: clarifications.join(" "),
+      acceptance: [
+        ...manifest.spec.acceptance,
+        "Invalid queue counts still throw RangeError.",
+      ],
+      questions: [],
+    };
+    const submission = { stamp: claim.stamp, claimId: claim.claimId, spec: revised };
+    expect((await post("refined", { ...submission, spec: { ...revised, testFile: "outside.test.mjs" } })).statusCode).toBe(400);
+    expect((await post("refined", submission)).json()).toEqual({ state: "Ready for approval" });
+    expect((await post("refined", submission)).json()).toEqual({ state: "Ready for approval" });
+    expect((await post("claim")).json()).toEqual({ skip: true });
+    expect(comments[0].body).toBe(original);
+    expect(JSON.parse(comments.at(-1)!.body.split("\n").slice(1).join("\n"))).toEqual(revised);
+    expect(github.comment).toHaveBeenCalledTimes(2);
+    expect(github.request).not.toHaveBeenCalled();
+    expect(issue.labels).toEqual([{ name: "Ready for approval" }]);
+  } finally {
+    await listener.close();
+  }
+});
+
+it("blocks stale owner input and never reclaims an edited or expired reply", async () => {
+  const { issue, comments, github, instance } = await feedbackFixture();
+  const reply = { id: 2, body: feedback, user: { id: 9, type: "User" }, created_at: "2026-01-01", updated_at: "2026-01-01" };
+  comments.push(reply);
+  expect(await instance("once").action(issue.number, "claim")).toEqual({ skip: true });
+  issue.labels.push({ name: "Approved" });
+  expect(await instance("feedback").action(issue.number, "claim")).toEqual({ skip: true });
+  issue.labels.pop();
+  const claim = await instance("feedback").action(issue.number, "claim");
+  reply.body += "\nAdditional requirement.";
+  await expect(instance("feedback").action(issue.number, "refined", { ...claim, spec })).rejects.toThrow("claim changed");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 240001);
+  try {
+    expect(await instance("feedback").action(issue.number, "claim")).toEqual({ skip: true });
+    comments.push({ ...reply, id: 3 });
+    expect((await instance("feedback").action(issue.number, "claim")).claimId).not.toBe(claim.claimId);
+    expect(github.comment).toHaveBeenCalledTimes(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("reconciles an unacknowledged feedback publication from the bot comment without a duplicate", async () => {
+  const { issue, comments, github, instance } = await feedbackFixture();
+  comments.push({ id: 2, body: feedback, user: { id: 9, type: "User" }, created_at: "2026-01-01", updated_at: "2026-01-01" });
+  const claim = await instance("feedback").action(issue.number, "claim");
+  const submit = { stamp: claim.stamp, claimId: claim.claimId, spec };
+  const publish = github.comment.getMockImplementation()!;
+  github.comment.mockImplementationOnce(async (...args) => {
+    await publish(...args);
+    throw Error("Lost publication response");
+  });
+  await expect(instance("feedback").action(issue.number, "refined", submit)).rejects.toThrow("Lost publication response");
+  expect(await instance("feedback").action(issue.number, "claim")).toEqual({ skip: true });
+  expect(await instance("feedback").action(issue.number, "refined", submit)).toEqual({ state: "Ready for approval" });
+  expect(github.comment).toHaveBeenCalledTimes(2);
+  expect(comments).toHaveLength(3);
 });

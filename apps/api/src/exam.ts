@@ -19,7 +19,7 @@ export const states = [
   "Done",
 ] as const;
 type State = (typeof states)[number];
-export type RefinementMode = "fixture" | "once";
+export type RefinementMode = "fixture" | "once" | "feedback";
 const intakeStates = ["Ideas", "Refining", "Ready for approval"] as const;
 const bounded = z.string().trim().min(1).max(450);
 export const specification = z
@@ -106,6 +106,15 @@ type Case = {
   fixtureClaim?: { id: string; stamp: string; expires: number; validated?: boolean };
   oneShotClaimed?: boolean;
   recovery?: RecoveryReceipt;
+  feedbackClaim?: {
+    id: string;
+    stamp: string;
+    issueHash: string;
+    parentId: number;
+    feedbackId: number;
+    expires: number;
+    outputHash?: string;
+  };
   refinement?: { stamp: string; issueHash: string };
 };
 const fingerprint = (s: unknown) =>
@@ -416,6 +425,8 @@ export class Exam {
       return { skip: true };
     const comments = await this.gh.comments(n),
       { context, stamp } = this.context(i, comments);
+    if (this.refinementMode === "feedback")
+      return this.refineFeedback({ n, i, c, a, has }, comments, context, stamp, op, data);
     if (this.refinementMode === "fixture") {
       if (op === "claim") {
         if (
@@ -529,6 +540,103 @@ export class Exam {
     this.save(c);
     await this.gh.comment(n, marker, JSON.stringify(spec, null, 2));
     await this.label(i, source, "Ready for approval");
+    return { state: "Ready for approval" };
+  }
+  private async refineFeedback(
+    { n, i, c, has }: ExamIssue,
+    comments: Comment[],
+    context: ReturnType<Exam["context"]>["context"],
+    stamp: string,
+    op: "claim" | "refined",
+    data: RefinementInput,
+  ) {
+    if (
+      !has("Ready for approval") ||
+      i.labels.some(({ name }) => name !== "Ready for approval" && states.includes(name as State))
+    )
+      return { skip: true };
+
+    const revisions = comments.filter(
+      (comment) =>
+        comment.user.id === this.gh.bot &&
+        /^<!-- lf:spec-[0-9a-f]{64} -->\n/.test(comment.body),
+    );
+    const parent = revisions.at(-1);
+    const claim = c.feedbackClaim;
+    const recordedMarker = claim && "<!-- lf:spec-" + claim.stamp + " -->\n";
+    if (claim?.outputHash && recordedMarker && parent?.body.startsWith(recordedMarker)) {
+      const published = specification.parse(JSON.parse(parent.body.slice(recordedMarker.length)));
+      if (fingerprint(published) !== claim.outputHash)
+        throw new Conflict("Published feedback specification differs from its receipt.");
+      if (c.refinement?.stamp !== claim.stamp) {
+        c.refinement = { stamp: claim.stamp, issueHash: claim.issueHash };
+        this.save(c);
+      }
+      if (op === "refined") {
+        if (data.claimId !== claim.id || data.stamp !== claim.stamp ||
+          fingerprint(specification.parse(data.spec)) !== claim.outputHash)
+          throw new Conflict("Feedback revision differs from the published result.");
+        return { state: "Ready for approval" };
+      }
+    }
+
+    if (!parent || !c.refinement ||
+      !parent.body.startsWith("<!-- lf:spec-" + c.refinement.stamp + " -->\n"))
+      throw new Conflict("Feedback requires the current published specification.");
+    const ownerReply = comments.findLast(
+      (comment) =>
+        comment.id > parent.id &&
+        comment.created_at >= parent.created_at &&
+        comment.user.id === this.gh.operator &&
+        comment.user.type === "User",
+    );
+    const reply = ownerReply &&
+      /^\/refine\r?\n\s*\S/.test(ownerReply.body) &&
+      ownerReply.body.length <= 1200 &&
+      context.answers.some(({ id }) => id === ownerReply.id)
+      ? ownerReply
+      : undefined;
+    if (op === "claim") {
+      const awaitingResult = claim && c.refinement.stamp !== claim.stamp &&
+        (claim.outputHash || claim.expires > Date.now());
+      if (!reply || awaitingResult || (claim && reply.id <= claim.feedbackId))
+        return { skip: true };
+      const previous = specification.parse(
+        JSON.parse(parent.body.slice(parent.body.indexOf("\n") + 1)),
+      );
+      c.feedbackClaim = {
+        id: randomUUID(),
+        stamp,
+        issueHash: fingerprint([i.title, i.body]),
+        parentId: parent.id,
+        feedbackId: reply.id,
+        expires: Date.now() + 240000,
+      };
+      this.save(c);
+      return {
+        number: n,
+        stamp,
+        claimId: c.feedbackClaim.id,
+        context: { ...context, previous },
+      };
+    }
+    if (
+      !claim ||
+      claim.id !== data.claimId ||
+      claim.stamp !== stamp ||
+      data.stamp !== stamp ||
+      claim.parentId !== parent.id ||
+      claim.feedbackId !== reply?.id ||
+      claim.expires < Date.now() ||
+      claim.outputHash
+    )
+      throw new Conflict("Feedback claim changed, expired or already submitted.");
+    const spec = specification.parse(data.spec);
+    claim.outputHash = fingerprint(spec);
+    this.save(c);
+    await this.gh.comment(n, "spec-" + stamp, JSON.stringify(spec, null, 2));
+    c.refinement = { stamp, issueHash: claim.issueHash };
+    this.save(c);
     return { state: "Ready for approval" };
   }
   private async dispatch({ n, i, c, a, has }: ExamIssue) {

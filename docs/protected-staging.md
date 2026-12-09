@@ -120,6 +120,8 @@ After explicit approval for one model request, set `FACTORY_REFINEMENT_MODE=once
 
 If publication failed after an authorized generation, use the [recovery override](../ops/cloud/compose.staging-refinement-recovery.yaml) with a private manifest from the trusted n8n execution. The manifest binds the issue number and GitHub ID, original expired claim and input fingerprint, execution ID, complete output and its SHA-256 over compact JSON. Core records the publication intent before writing to GitHub. If the POST outcome is uncertain, it can reconcile only the matching bot comment and will never send a second POST. Remove the override after verifying the receipt and label.
 
+The local feedback flow uses the private intake routes with `FACTORY_REFINEMENT_MODE=feedback`. On an issue with `Ready for approval`, the owner posts a new comment after the latest specification. The first line is `/refine`, followed by the clarifications. Each eligible owner comment can reserve one short-lived claim tied to the prior specification and current issue fingerprint. Editing an already claimed comment cannot grant another claim. The claim and revised specification leave the issue label and coding approval untouched. In staging, keep LF-01 inactive and request explicit authorization before running a manual model call.
+
 ### M5.6A socket-free staging
 
 Online acceptance on 8 December 2026 used the [private staging Hub](https://staging.factory.dmikko.com/) and the [Oracle API](https://api.staging.factory.dmikko.com/readyz). Both names passed HTTPS verification. The frontend and anonymous API session, Live state and Live events returned HTTP 401. API health and readiness returned 200, and a callback with invalid OAuth state returned 403.

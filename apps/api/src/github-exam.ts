@@ -15,7 +15,7 @@ export type Issue = {
 export type Comment = {
   id: number;
   body: string;
-  user: { id: number };
+  user: { id: number; type?: string };
   created_at: string;
   updated_at: string;
 };

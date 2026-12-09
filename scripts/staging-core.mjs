@@ -31,7 +31,7 @@ const live = new LiveFactory(ledger, required("FACTORY_REPO"), undefined, undefi
 const hub = api(ledger.demo(), 6500, { ledger, live }, token);
 const refinementMode = process.env.FACTORY_REFINEMENT_MODE;
 if (refinementMode) {
-  if (refinementMode !== "fixture" && refinementMode !== "once")
+  if (!["fixture", "once", "feedback"].includes(refinementMode))
     throw Error("Invalid staging refinement mode.");
   const automation = secret("FACTORY_EXAM_TOKEN");
   if (sameSecret(token, automation))

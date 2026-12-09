@@ -2,7 +2,7 @@
 services:
   core:
     environment:
-      FACTORY_REFINEMENT_MODE: ${FACTORY_REFINEMENT_MODE:?fixture or once required}
+      FACTORY_REFINEMENT_MODE: ${FACTORY_REFINEMENT_MODE:?fixture, once or feedback required}
       FACTORY_REFINEMENT_ISSUE: ${FACTORY_REFINEMENT_ISSUE:?owner-authored staging issue required}
       FACTORY_EXAM_TOKEN_FILE: /run/secrets/refinement_bearer
       EXAM_OPERATOR_ID: ${EXAM_OPERATOR_ID:?}
