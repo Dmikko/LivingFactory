@@ -19,6 +19,7 @@ import type { Feedback } from "@factory/contracts";
 import { RingStore } from "./factory.ts";
 import type { ActionsExecution } from "./actions-execution.ts";
 import { actionsIdentityMismatch } from "./actions.ts";
+import { examApproval, examWallSeconds } from "./actions-exam.ts";
 
 const budget = z.object({
   maxWallSecondsPerTask: z.number().positive().max(3600),
@@ -117,7 +118,7 @@ export class LiveFactory {
         ? "running"
         : latest?.status === "failed" || latest?.status === "timed_out"
           ? "blocked"
-          : this.executionAvailable || this.remote?.ready ? "ready" : "unavailable";
+          : this.executionAvailable || this.remote?.ready || this.remote?.examReady ? "ready" : "unavailable";
     }
     this.state.events = this.store.after(0);
     this.ledger.save(this.state, feedbackRevision);
@@ -340,22 +341,25 @@ export class LiveFactory {
     this.notify();
   }
   approve(id: string, runId: string, deadline?: number) {
-    if (!this.executionAvailable && !this.remote?.ready)
-      throw new Conflict(runnerUnavailable);
     const t = this.task(id),
       run = this.current(t);
+    if (!this.executionAvailable && !(t.exam ? this.remote?.examReady : this.remote?.ready))
+      throw new Conflict(runnerUnavailable);
     if (this.occupied || run.status !== "pending" || run.id !== runId)
       throw new Conflict(
         "This run is no longer pending or another live run is active.",
       );
     if (this.remote) {
       if (!this.remote.supports(t))
-        throw new Conflict("This staging runner currently accepts only the offline App Server proof.");
-      const expires = Math.min(deadline ?? Infinity, Date.now() + this.policy.maxWallSecondsPerTask * 1000);
-      const approval = createHash("sha256").update(JSON.stringify([
+        throw new Conflict("This task is outside the configured Actions runner scope.");
+      const exam = this.remote.examScope(t);
+      const limit = exam ? Math.min(examWallSeconds, this.policy.maxWallSecondsPerTask) : this.policy.maxWallSecondsPerTask;
+      const end = Math.min(deadline ?? Infinity, Date.now() + limit * 1000);
+      const expires = exam ? Math.floor(end / 1000) * 1000 : end;
+      const approval = exam ? examApproval(run.id, run.base, expires, exam) : createHash("sha256").update(JSON.stringify([
         t.id, run.id, run.base, expires, t.execution!.instructions, t.execution!.testFile,
       ])).digest("hex");
-      run.remote = { approval, workflowId: 0, workflowSha: "", deadline: expires };
+      run.remote = { approval, workflowId: 0, workflowSha: "", deadline: expires, ...(exam ? { exam } : {}) };
       run.status = "starting";
       run.decision = "approved";
       run.decided = new Date().toISOString();

@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath, URL } from "node:url";
+import { LocalCodex } from "../apps/api/src/codex.ts";
+import { examApproval, examFiles, examJob, examReceipt, examUsage, examWallSeconds } from "../apps/api/src/actions-exam.ts";
+
+const isolation = [
+  "--rm", "--pull=never", "--init", "--read-only", "--cap-drop", "ALL",
+  "--security-opt", "no-new-privileges", "--pids-limit", "192",
+  "--tmpfs", "/tmp:rw,size=192m,mode=1777",
+];
+const agentImage = "living-factory-agent:5.5";
+const run = (binary, args, cwd) => execFileSync(binary, args, {
+  cwd, encoding: "utf8", maxBuffer: 1024 * 1024, timeout: 90000,
+});
+const git = (cwd, ...args) =>
+  run("git", ["--no-replace-objects", "--literal-pathspecs", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], cwd).trimEnd();
+const docker = (...args) => run("docker", args).trim();
+const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+
+export async function sealExamCandidate(tree, base, paths) {
+  const entries = git(tree, "status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching", "-z").split("\0");
+  assert.equal(entries.pop(), "");
+  const changed = entries.map((entry) => {
+    const path = entry.slice(3);
+    if (!/^( M|\?\?) /.test(entry) || !paths.includes(path) ||
+        !lstatSync(join(tree, path)).isFile() || realpathSync(join(tree, path)) !== join(tree, path))
+      throw Error("Candidate changed or created a file outside the approved regular-file scope.");
+    return path;
+  });
+  assert.ok(changed.length > 0, "Candidate produced no approved changes.");
+  git(tree, "add", "--", ...changed);
+  git(tree, "-c", "user.name=Living Factory", "-c", "user.email=factory@example.invalid",
+    "-c", "commit.gpgSign=false", "commit", "--no-verify", "-m", "Exam candidate");
+  const revision = git(tree, "rev-parse", "HEAD");
+  assert.equal(git(tree, "rev-list", "--parents", "-n", "1", revision), revision + " " + base);
+  await examFiles(tree, base, revision, paths);
+  return revision;
+}
+
+async function generate(job, envelope, state, providerKey) {
+  assert.ok(providerKey, "The protected exam environment credential is missing.");
+  const root = mkdtempSync(join(tmpdir(), "factory-exam-"));
+  const tree = join(root, "tree");
+  const credential = join(root, "relay-key");
+  const suffix = envelope.runId.replaceAll("-", "");
+  const network = "lf-exam-net-" + suffix;
+  const relay = "lf-exam-relay-" + suffix;
+  const agent = "lf-exam-agent-" + suffix;
+  const user = process.getuid() + ":" + process.getgid();
+  let added = false;
+  try {
+    assert.equal(git(".", "rev-parse", "HEAD"), envelope.base);
+    git(".", "worktree", "add", "--detach", tree, envelope.base);
+    added = true;
+    writeFileSync(credential, providerKey, { mode: 0o400, flag: "wx" });
+    docker("network", "create", "--internal", network);
+    docker("run", ...isolation, "-d", "--name", relay, "--user", user, "--network", "bridge",
+      "--memory", "256m", "--cpus", "0.5",
+      "--mount", "type=bind,source=" + credential + ",target=/run/secrets/openai_key,readonly",
+      "-e", "FACTORY_EXAM_TOKENS=" + job.tokens, "--entrypoint", "node",
+      agentImage, "/opt/factory/ops/cloud/model-egress.mjs");
+    docker("network", "connect", "--alias", "model-egress", network, relay);
+    docker("run", ...isolation, "-d", "--name", agent, "--user", user, "--network", network,
+      "--memory", "1200m", "--cpus", "1", "--workdir", tree,
+      "--tmpfs", "/home/node/.codex:rw,size=96m,mode=0700,uid=" + process.getuid() + ",gid=" + process.getgid(),
+      "--mount", "type=bind,source=" + tree + ",target=" + tree,
+      "--mount", "type=bind,source=" + join(tree, ".git") + ",target=" + join(tree, ".git") + ",readonly",
+      "-e", "HOME=/tmp", "-e", "CODEX_HOME=/home/node/.codex", "-e", "LF_MODEL_TRANSPORT=local-only",
+      "--entrypoint", "sleep", agentImage, String(examWallSeconds));
+    docker("exec", agent, "node", "-e", `
+      for (let i=0;i<20;i++) {
+        try {
+          if ((await fetch("http://model-egress:8084/", {signal:AbortSignal.timeout(500)})).status===403) process.exit(0);
+        } catch {}
+        await new Promise(resolve=>setTimeout(resolve,200));
+      }
+      process.exit(1);
+    `);
+    process.env.FACTORY_EXAM_CONTAINER = agent;
+    const codex = new LocalCodex({
+      model: job.model,
+      binary: fileURLToPath(new URL("../ops/cloud/run-actions-codex.sh", import.meta.url)),
+    });
+    const task = {
+      id: job.taskId,
+      title: job.title,
+      exam: { issueId: job.issueId, number: job.number, approvalId: job.approvalId },
+      execution: {
+        instructions: job.instructions,
+        testFile: job.testFile,
+        runs: [{ id: envelope.runId, base: envelope.base }],
+      },
+    };
+    const controller = new globalThis.AbortController();
+    const deadline = globalThis.AbortSignal.timeout(Math.max(1, envelope.deadline - Date.now()));
+    await codex.run(task, tree, { emit() {} }, globalThis.AbortSignal.any([controller.signal, deadline]), (update) => {
+      if (typeof update.totalTokens === "number" && update.totalTokens > job.tokens) controller.abort("budget");
+    });
+    docker("rm", "-f", agent);
+    const summary = JSON.parse(docker("logs", relay).split("\n").at(-1));
+    assert.equal(summary.blocked, false);
+    const usage = examUsage.parse({ input: summary.input, output: summary.output, requests: summary.requests });
+    assert.ok(usage.input + usage.output <= job.tokens, "Hosted token budget exceeded.");
+    docker("rm", "-f", relay);
+    const revision = await sealExamCandidate(tree, envelope.base, job.paths);
+    git(tree, "bundle", "create", join(state, "source.bundle"), "HEAD");
+    chmodSync(join(state, "source.bundle"), 0o644);
+    git(tree, "bundle", "create", join(state, "revision.bundle"), envelope.base + "..HEAD");
+    writeFileSync(join(state, "candidate.json"), JSON.stringify({ ...envelope, revision, usage }), { flag: "wx", mode: 0o600 });
+  } finally {
+    for (const [command, name] of [["rm", agent], ["rm", relay], ["network", network]]) {
+      try {
+        if (command === "network") docker(command, "rm", name);
+        else docker(command, "-f", name);
+      } catch {
+        // The resource may have already been removed.
+      }
+    }
+    if (added) git(".", "worktree", "remove", "--force", tree);
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function verify(job, envelope, state, receiptDir) {
+  const candidate = JSON.parse(readFileSync(join(state, "candidate.json"), "utf8"));
+  for (const [key, value] of Object.entries(envelope)) assert.equal(candidate[key], value);
+  assert.match(candidate.revision, /^[a-f0-9]{40}$/);
+  const bundle = join(state, "source.bundle");
+  const result = run("docker", [
+    "run", ...isolation, "--network", "none", "--user", "1000:1000",
+    "--memory", "4g", "--cpus", "2", "--tmpfs", "/work:rw,exec,size=2g,mode=1777",
+    "--mount", "type=bind,source=" + bundle + ",target=/source.bundle,readonly",
+    "--entrypoint", "sh", "living-factory-verifier:m3", "-ec",
+    'node /opt/factory/prepare-verification.mjs "$1" && cd /work/tree && node /opt/factory/verify-actions-exam.mjs "$2"',
+    "verify", candidate.revision, job.testFile,
+  ]);
+  const checks = JSON.parse(result.trim());
+  const artifact = join(state, "revision.bundle");
+  const receipt = examReceipt.parse({
+    runId: envelope.runId, approval: envelope.approval, githubRunId: envelope.githubRunId,
+    base: envelope.base, revision: candidate.revision, sha256: sha(artifact),
+    model: job.model, usage: candidate.usage, testFile: job.testFile, tests: checks.tests, passed: checks.passed,
+  });
+  mkdirSync(receiptDir, { mode: 0o700 });
+  copyFileSync(artifact, join(receiptDir, "revision.bundle"));
+  writeFileSync(join(receiptDir, "receipt.json"), JSON.stringify(receipt), { flag: "wx", mode: 0o600 });
+}
+
+async function main() {
+  const key = process.env.FACTORY_MODEL_KEY;
+  delete process.env.FACTORY_MODEL_KEY;
+  const job = examJob.parse(JSON.parse(process.env.FACTORY_EXAM));
+  const envelope = {
+    runId: process.env.FACTORY_RUN,
+    approval: process.env.FACTORY_APPROVAL,
+    base: process.env.FACTORY_BASE,
+    deadline: Number(process.env.FACTORY_EXPIRY) * 1000,
+    githubRunId: Number(process.env.GITHUB_RUN_ID),
+  };
+  assert.match(envelope.runId, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+  assert.match(envelope.base, /^[a-f0-9]{40}$/);
+  assert.equal(examApproval(envelope.runId, envelope.base, envelope.deadline, job), envelope.approval);
+  assert.ok(Number.isSafeInteger(envelope.githubRunId) && envelope.githubRunId > 0);
+  assert.ok(envelope.deadline > Date.now() && envelope.deadline <= Date.now() + examWallSeconds * 1000);
+  const [mode, state, receiptDir] = process.argv.slice(2);
+  if (mode === "generate") {
+    mkdirSync(state, { mode: 0o700 });
+    await generate(job, envelope, state, key);
+  } else if (mode === "verify") await verify(job, envelope, state, receiptDir);
+  else throw Error("Unsupported exam workflow step.");
+}
+
+if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
+  try { await main(); }
+  catch { console.error("Approved exam execution or verification failed."); process.exitCode = 1; }
+}

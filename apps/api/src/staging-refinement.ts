@@ -7,6 +7,7 @@ export function stagingRefinement(
   exam: Pick<Exam, "list" | "action">,
   issue: number,
   token: string,
+  execution = false,
 ) {
   if (!Number.isSafeInteger(issue) || issue < 1 || token.length < 32)
     throw Error("A staging issue and private exam credential are required.");
@@ -20,6 +21,10 @@ export function stagingRefinement(
       return reply.code(403).send();
   });
   internal.get("/v1/candidates/intake", () => exam.list("intake", issue));
+  if (execution) {
+    internal.get("/v1/candidates/dispatch", () => exam.list("dispatch", issue));
+    internal.get("/v1/candidates/results", () => exam.list("results", issue));
+  }
   internal.post<{
     Params: { number: string; operation: string };
     Body: { stamp?: string; claimId?: string; spec?: unknown };
@@ -27,7 +32,8 @@ export function stagingRefinement(
     const { number, operation } = req.params;
     if (
       number !== String(issue) ||
-      (operation !== "claim" && operation !== "refined")
+      (operation !== "claim" && operation !== "refined" &&
+        !(execution && (operation === "dispatch" || operation === "result")))
     )
       return reply.code(404).send();
     return exam.action(issue, operation, req.body ?? {});

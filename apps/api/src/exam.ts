@@ -253,6 +253,13 @@ export class Exam {
       qa: ["Building", "Your QA"],
     };
     if (!Object.hasOwn(labels, phase)) throw new Conflict("Unknown phase.");
+    if (issueNumber !== undefined) {
+      const i = await this.owned(issueNumber);
+      const eligible = labels[phase].some((state) => i.labels.some((label) => label.name === state));
+      return eligible && (i.state === "open" || phase === "results" || phase === "qa")
+        ? [{ number: i.number }]
+        : [];
+    }
     const issues = new Map<number, Issue>();
     for (const l of labels[phase])
       for (const i of await this.gh.pages<Issue>(
@@ -756,15 +763,22 @@ export class Exam {
         {
           id: attempt.taskId,
           base: attempt.base,
-          exam: { issueId: c.id, number: n, approvalId: approval },
+          exam: { issueId: c.id, number: n, approvalId: approval, paths: attempt.spec.paths },
         },
       );
     }
     const run = task.execution!.runs.at(-1)!;
     if (run.status === "pending") {
       const fresh = await this.owned(n);
+      const freshComments = await this.gh.comments(n);
+      const freshSpec = freshComments.findLast((comment) =>
+        comment.user.id === this.gh.bot && /^<!-- lf:spec-[0-9a-f]{64} -->\n/.test(comment.body),
+      );
       if (
         fingerprint([fresh.title, fresh.body]) !== c.refinement?.issueHash ||
+        (!a && this.context(fresh, freshComments).stamp !== c.refinement?.stamp) ||
+        !freshSpec || freshSpec.updated_at > edge.created_at ||
+        freshSpec?.body !== "<!-- lf:spec-" + c.refinement?.stamp + " -->\n" + JSON.stringify(attempt.spec, null, 2) ||
         String(
           approvedByOwner(fresh, await this.gh.events(n), this.gh.operator).id,
         ) !== approval
@@ -808,6 +822,15 @@ export class Exam {
       ["pending", "starting", "running", "verifying"].includes(r.status)
     )
       return { pending: true };
+    if (r.remote?.exam && r.status === "completed" && r.revisionId &&
+      r.remote.revision && r.verification?.exitCode === 0) {
+      a.status = "verified";
+      a.revision = r.revisionId;
+      a.head = r.remote.revision;
+      a.detail = "Hosted verifier passed. Awaiting human review in the Hub.";
+      this.save(c);
+      return { status: a.status, revision: a.revision, taskId: a.taskId };
+    }
     if (
       !["verified", "stuck", "question"].includes(a.status) &&
       !this.jobs.has(c.id)
@@ -862,6 +885,9 @@ export class Exam {
     return { status: a.status };
   }
   private async qa({ n, i, c, a, has }: ExamIssue) {
+    if (a && this.live.state.tasks.find((t) => t.id === a.taskId)
+      ?.execution?.runs.find((r) => r.id === a.runId)?.remote?.exam)
+      return { skip: true };
     if (!has("Building") && !has("Your QA")) return { skip: true };
     const branch = "issue-" + n,
       prs = await this.gh.pages<PR>(

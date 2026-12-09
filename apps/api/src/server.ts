@@ -367,10 +367,8 @@ export function api(
       async (req, reply) => {
         const { id, action } = req.params;
         try {
-          if (
-            action !== "cancel" ||
-            live.state.tasks.find((t) => t.id === id)?.exam
-          )
+          const task = live.state.tasks.find((t) => t.id === id);
+          if (action !== "cancel" || (task?.exam && !task.execution?.runs.at(-1)?.remote?.exam))
             managed(id);
           if (action === "approve") {
             const data = z.object({ runId: z.uuid() }).safeParse(req.body);

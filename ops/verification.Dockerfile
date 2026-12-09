@@ -8,5 +8,6 @@ COPY apps/web/package.json apps/web/package.json
 COPY packages/contracts/package.json packages/contracts/package.json
 RUN node --version && git --version && npm ci --ignore-scripts --no-audit --no-fund
 COPY ops/prepare-verification.mjs /opt/factory/prepare-verification.mjs
+COPY ops/verify-actions-exam.mjs ops/verify-queue-count.test.mjs /opt/factory/
 ENV HOME=/tmp/home CI=1 npm_config_offline=true npm_config_audit=false npm_config_fund=false
 USER 1000:1000

@@ -94,6 +94,10 @@ function executable() {
 // stay outside the Hub event stream, including on protocol failures.
 export class LocalCodex implements CodexAppServerAdapter {
   readonly mode = "live" as const;
+  private readonly hostedExam?: { model: string; binary: string };
+  constructor(hostedExam?: { model: string; binary: string }) {
+    this.hostedExam = hostedExam;
+  }
   async plan(
     id: string,
     brief: string,
@@ -147,12 +151,12 @@ export class LocalCodex implements CodexAppServerAdapter {
     const parent = task.execution!.runs.find(
       (r) => r.id === run.followUp?.parentRunId,
     );
-    const model =
+    const model = this.hostedExam?.model ?? (
       run.profile === "architecture"
         ? "gpt-6.2-astra"
         : run.profile === "small"
           ? "gpt-6.2-sol"
-          : undefined;
+          : undefined);
     const effort = run.profile === "architecture" ? "high" : "low";
     let planText = "";
     const calls = new Set<string>(),
@@ -196,7 +200,9 @@ export class LocalCodex implements CodexAppServerAdapter {
           ? 'windows.sandbox="elevated"'
           : 'windows.sandbox="mxc"',
       );
-    const child = spawn(executable(), options, {
+    const binary = this.hostedExam?.binary ?? executable();
+    const node = this.hostedExam ? "/usr/local/bin/node" : process.execPath;
+    const child = spawn(binary, options, {
       cwd,
       stdio: "pipe",
       windowsHide: true,
@@ -454,7 +460,7 @@ export class LocalCodex implements CodexAppServerAdapter {
       // Codex's externalSandbox delegates filesystem and network isolation to it.
       const containerized =
         process.platform === "linux" &&
-        executable() === "/opt/factory/ops/cloud/run-codex.sh";
+        (this.hostedExam || binary === "/opt/factory/ops/cloud/run-codex.sh");
       const policy = containerized
         ? { type: "externalSandbox", networkAccess: "restricted" }
         : planning
@@ -471,7 +477,7 @@ export class LocalCodex implements CodexAppServerAdapter {
         {
           cwd,
           sandboxPolicy: policy,
-          command: [process.execPath, "--version"],
+          command: [node, "--version"],
           timeoutMs: 10000,
         },
         z.object({ exitCode: z.number() }),
@@ -639,7 +645,7 @@ export class LocalCodex implements CodexAppServerAdapter {
           {
             cwd,
             sandboxPolicy: policy,
-            command: [process.execPath, "--test", "--test-reporter=tap", file],
+            command: [node, "--test", "--test-reporter=tap", file],
             timeoutMs: 60000,
             outputBytesCap: 32768,
           },

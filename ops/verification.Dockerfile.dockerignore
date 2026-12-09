@@ -11,3 +11,5 @@
 !packages/contracts/package.json
 !ops/
 !ops/prepare-verification.mjs
+!ops/verify-actions-exam.mjs
+!ops/verify-queue-count.test.mjs

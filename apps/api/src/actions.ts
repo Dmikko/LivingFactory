@@ -4,7 +4,6 @@ import { z } from "zod";
 import type { RemoteRun } from "@factory/contracts";
 
 const api = "https://api.github.com";
-const workflowFile = ".github/workflows/factory-offline.yml";
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const id = z.number().int().positive().safe();
@@ -55,6 +54,7 @@ export const offlineReceipt = z.object({
 }).strict();
 
 export type ActionsConfig = {
+  exam?: boolean;
   repo: string;
   repoId: number;
   appId: string;
@@ -128,6 +128,7 @@ export class GitHubActions {
   }
 
   async ready() {
+    const workflowFile = ".github/workflows/" + (this.config.exam ? "factory-exam.yml" : "factory-offline.yml");
     const root = z.object({ id, default_branch: z.string() }).parse(await (await this.request("")).json());
     if (root.id !== this.config.repoId) throw Error("Unexpected Actions repository.");
     const tag = z.object({ object: z.object({ type: z.literal("commit"), sha }) }).parse(
@@ -140,13 +141,13 @@ export class GitHubActions {
     if (await content(root.default_branch) !== await content(this.config.ref))
       throw Error("Trusted workflow must match the default branch.");
     const workflow = z.object({ id, path: z.literal(workflowFile), state: z.literal("active") }).parse(
-      await (await this.request("/actions/workflows/factory-offline.yml")).json(),
+      await (await this.request("/actions/workflows/" + workflowFile.split("/").at(-1))).json(),
     );
     return { workflowId: workflow.id, workflowSha: tag.object.sha };
   }
 
   private title(runId: string, approval: string) {
-    return "Factory offline " + runId + " " + approval;
+    return (this.config.exam ? "Factory exam " : "Factory offline ") + runId + " " + approval;
   }
 
   async dispatch(runId: string, base: string, state: RemoteRun) {
@@ -158,6 +159,7 @@ export class GitHubActions {
         base_sha: base,
         workflow_sha: state.workflowSha,
         expires: String(Math.floor(state.deadline / 1000)),
+        ...(state.exam ? { exam: JSON.stringify(state.exam) } : {}),
       },
     });
     if (response.status === 204) return undefined;
@@ -230,7 +232,12 @@ export class GitHubActions {
       })).length(1),
     }).parse(await (await this.request("/actions/runs/" + id.parse(remoteId) + "/jobs")).json());
     const job = result.jobs[0];
-    for (const step of ["Run App Server and independently verify revision", "Publish verified result"])
+    for (const step of [
+      ...(this.config.exam
+        ? ["Run approved Codex exam", "Independently verify exam revision"]
+        : ["Run App Server and independently verify revision"]),
+      "Publish verified result",
+    ])
       if (!job.steps.some((entry) => entry.name === step && entry.conclusion === "success"))
         throw Error("GitHub did not confirm the verification and publication steps.");
     const completed = Date.parse(job.completed_at);

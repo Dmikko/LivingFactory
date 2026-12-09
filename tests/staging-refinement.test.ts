@@ -36,6 +36,25 @@ it("authenticates the private routes and limits them to intake of the staging is
   }
 });
 
+it("exposes only the selected issue's LF-02 and LF-03 routes when explicitly enabled", async () => {
+  const exam = { list: vi.fn(async () => [{ number: 7 }]), action: vi.fn(async () => ({ status: "verified" })) };
+  const listener = stagingRefinement(exam, 7, bearer, true);
+  try {
+    expect((await listener.inject({ url: "/v1/candidates/dispatch" })).statusCode).toBe(403);
+    expect((await listener.inject({ url: "/v1/candidates/dispatch", headers })).statusCode).toBe(200);
+    expect(exam.list).toHaveBeenLastCalledWith("dispatch", 7);
+    expect((await listener.inject({ url: "/v1/candidates/results", headers })).statusCode).toBe(200);
+    expect(exam.list).toHaveBeenLastCalledWith("results", 7);
+    expect((await listener.inject({ method: "POST", url: "/v1/issues/8/dispatch", headers })).statusCode).toBe(404);
+    expect((await listener.inject({ method: "POST", url: "/v1/issues/7/qa", headers })).statusCode).toBe(404);
+    expect(exam.action).not.toHaveBeenCalled();
+    expect((await listener.inject({ method: "POST", url: "/v1/issues/7/result", headers })).statusCode).toBe(200);
+    expect(exam.action).toHaveBeenLastCalledWith(7, "result", {});
+  } finally {
+    await listener.close();
+  }
+});
+
 function refinementFixture() {
   const issue: Issue = { id: 8, number: 7, state: "open", user: { id: 9, type: "User" }, labels: [{ name: "Ideas" }], title: "Queue count", body: "Show queue captions." };
   const comments: Comment[] = [];

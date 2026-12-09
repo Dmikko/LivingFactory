@@ -15,17 +15,22 @@ import { stagingRefinement } from "../apps/api/src/staging-refinement.ts";
 const token = secret("FACTORY_CORE_TOKEN");
 if (token.length < 32) throw Error("Private service credential required.");
 const ledger = new Ledger(new PostgresStore(secret("FACTORY_DATABASE_URL")));
-const remote = process.env.FACTORY_ACTIONS_TAG
-  ? new ActionsExecution(new GitHubActions({
+const examActions = process.env.FACTORY_EXAM_ACTIONS_ENABLED === "1";
+if (examActions && (!process.env.FACTORY_ACTIONS_TAG || process.env.FACTORY_REFINEMENT_MODE !== "feedback"))
+  throw Error("Exam Actions requires the configured staging intake and offline adapter.");
+const actions = (exam) => new GitHubActions({
       repo: required("GITHUB_REPOSITORY"),
       repoId: Number(required("GITHUB_REPO_ID")),
       bot: Number(required("GITHUB_BOT_ID")),
       appId: required("GITHUB_APP_ID"),
       installation: required("GITHUB_INSTALLATION_ID"),
       pem: secret("GITHUB_PRIVATE_KEY"),
-      ref: required("FACTORY_ACTIONS_TAG"),
-      workflowSha: required("FACTORY_ACTIONS_SHA"),
-    }))
+      ref: required(exam ? "FACTORY_EXAM_ACTIONS_TAG" : "FACTORY_ACTIONS_TAG"),
+      workflowSha: required(exam ? "FACTORY_EXAM_ACTIONS_SHA" : "FACTORY_ACTIONS_SHA"),
+      exam,
+    });
+const remote = process.env.FACTORY_ACTIONS_TAG
+  ? new ActionsExecution(actions(false), examActions ? actions(true) : undefined)
   : undefined;
 const live = new LiveFactory(ledger, required("FACTORY_REPO"), undefined, undefined, false, remote);
 const hub = api(ledger.demo(), 6500, { ledger, live }, token);
@@ -49,6 +54,7 @@ if (refinementMode) {
       installation: required("GITHUB_INSTALLATION_ID"),
       pem: secret("GITHUB_PRIVATE_KEY"),
       intakeOnly: true,
+      stagingDispatch: examActions,
     }),
     undefined,
     refinementMode,
@@ -68,7 +74,7 @@ if (refinementMode) {
       hub.log.error({ message: error.message }, "Staging refinement recovery stopped");
     }
   }
-  const internal = stagingRefinement(exam, issue, automation);
+  const internal = stagingRefinement(exam, issue, automation, examActions);
   hub.addHook("preClose", () => internal.close());
   await internal.listen({ host: address, port: 8082 });
 }

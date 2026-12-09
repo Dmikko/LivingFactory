@@ -9,6 +9,7 @@ import type { Execution, Task } from "@factory/contracts";
 import { ActionsHttpError, GitHubActions, actionsIdentityMismatch, offlineInstruction, offlineMarker, offlineReceipt, offlineTest, waitForActions } from "./actions.ts";
 import type { Ledger } from "./ledger.ts";
 import { plumbing, renderTree, retainRevision } from "./revision.ts";
+import { examApproval, examFiles, examJob, examModel, examReceipt, type ExamJob } from "./actions-exam.ts";
 
 const exec = promisify(execFile);
 
@@ -39,9 +40,12 @@ export async function awaitRunVisibility<T>(
 
 export class ActionsExecution {
   private github: GitHubActions;
+  private examGitHub?: GitHubActions;
   ready = false;
-  constructor(github: GitHubActions) {
+  examReady = false;
+  constructor(github: GitHubActions, examGitHub?: GitHubActions) {
     this.github = github;
+    this.examGitHub = examGitHub;
   }
 
   async check() {
@@ -51,12 +55,38 @@ export class ActionsExecution {
     } catch {
       this.ready = false;
     }
-    return this.ready;
+    this.examReady = !!(await this.examGitHub?.ready().catch(() => undefined));
+    return this.ready || this.examReady;
   }
 
   supports(task: Task) {
+    if (task.exam)
+      return !!this.examGitHub && !!this.examScope(task);
     return !task.exam && !task.goal && task.execution?.instructions === offlineInstruction &&
       task.execution.testFile === offlineTest && !task.execution.runs.at(-1)?.followUp;
+  }
+
+  examScope(task: Task): ExamJob | undefined {
+    if (!task.exam || task.goal || task.execution?.runs.at(-1)?.followUp) return;
+    const job = examJob.safeParse({
+      issueId: task.exam.issueId,
+      number: task.exam.number,
+      approvalId: task.exam.approvalId,
+      taskId: task.id,
+      title: task.title,
+      instructions: task.execution?.instructions,
+      paths: task.exam.paths,
+      testFile: task.execution?.testFile,
+      model: examModel,
+      tokens: task.execution?.runs.at(-1)?.tokenLimit,
+    });
+    return job.success ? job.data : undefined;
+  }
+
+  private service(run: Execution) {
+    const github = run.remote?.exam ? this.examGitHub : this.github;
+    if (!github) throw Error("The approved exam workflow is unavailable.");
+    return github;
   }
 
   async run(
@@ -68,17 +98,20 @@ export class ActionsExecution {
     persist: (activity?: string) => void,
   ) {
     const remote = run.remote!;
+    const github = this.service(run);
     if (!remote.dispatchRequested) {
       await plumbing(repo, ["cat-file", "-e", run.base + "^{commit}"]);
-      if ((await plumbing(repo, ["ls-tree", run.base, "--", offlineMarker])).trim())
+      if (remote.exam && examApproval(run.id, run.base, remote.deadline, remote.exam) !== remote.approval)
+        throw Error("Approved exam scope changed.");
+      if (!remote.exam && (await plumbing(repo, ["ls-tree", run.base, "--", offlineMarker])).trim())
         throw Error("The offline proof marker already exists at the approved base.");
-      const trusted = await this.github.ready();
+      const trusted = await github.ready();
       signal.throwIfAborted();
       if (remote.stopped) return;
       Object.assign(remote, trusted, { dispatchRequested: true });
       persist("Actions dispatch requested for the approved base.");
       try {
-        remote.githubId = await this.github.dispatch(run.id, run.base, remote);
+        remote.githubId = await github.dispatch(run.id, run.base, remote);
         persist();
       } catch {
         persist("Dispatch reply unavailable. Reconciling by approval ID.");
@@ -90,14 +123,14 @@ export class ActionsExecution {
     while (true) {
       signal.throwIfAborted();
       if (!remote.githubId) {
-        remote.githubId = await this.github.find(run.id, remote);
+        remote.githubId = await github.find(run.id, remote);
         if (remote.githubId)
           persist("GitHub Actions run " + remote.githubId + " identified.");
         else if (remote.stopped && Date.now() >= remote.deadline) return;
       }
       if (remote.githubId) {
         const githubId = remote.githubId;
-        const read = (lookupSignal: AbortSignal) => this.github.get(run.id, remote, githubId, lookupSignal);
+        const read = (lookupSignal: AbortSignal) => github.get(run.id, remote, githubId, lookupSignal);
         const lookup = !remote.stopped && Date.now() < remote.deadline
           ? awaitRunVisibility(read, remote.deadline, signal)
           : read(signal);
@@ -125,7 +158,7 @@ export class ActionsExecution {
           remote.stopped ??= "timed_out";
         if (remote.stopped) {
           if (!cancelSent) {
-            await this.github.cancel(run.id, remote, remote.githubId);
+            await github.cancel(run.id, remote, remote.githubId);
             cancelSent = true;
             persist("Cancellation requested from GitHub Actions.");
           }
@@ -154,7 +187,7 @@ export class ActionsExecution {
       throw Error("Recovery requires an already approved, dispatched Actions run.");
     const githubId = remote.githubId;
     const job = await awaitRunVisibility(
-      (lookupSignal) => this.github.get(run.id, remote, githubId, lookupSignal),
+      (lookupSignal) => this.service(run).get(run.id, remote, githubId, lookupSignal),
       Date.now() + 30000, signal,
     );
     this.requireSuccess(job);
@@ -162,7 +195,7 @@ export class ActionsExecution {
   }
 
   private async storeCompleted(ledger: Ledger, repo: string, task: Task, run: Execution, githubId: number, signal: AbortSignal) {
-    const seconds = await this.github.verifiedJob(githubId, run.remote!.deadline);
+    const seconds = await this.service(run).verifiedJob(githubId, run.remote!.deadline);
     await this.accept(ledger, repo, task, run, githubId, signal);
     run.remote!.runnerSeconds = seconds;
   }
@@ -171,11 +204,17 @@ export class ActionsExecution {
     const temp = await mkdtemp(join(tmpdir(), "factory-actions-"));
     try {
       const archive = join(temp, "receipt.zip");
-      await writeFile(archive, await this.github.artifact(run.id, githubId));
+      await writeFile(archive, await this.service(run).artifact(run.id, githubId));
       const readEntry = async (name: string) => (await exec("unzip", ["-p", archive, name], {
         encoding: "buffer", timeout: 5000, maxBuffer: 65536,
       })).stdout;
-      const receipt = offlineReceipt.parse(JSON.parse((await readEntry("receipt.json")).toString()));
+      const scope = run.remote?.exam;
+      const data: unknown = JSON.parse((await readEntry("receipt.json")).toString());
+      const paid = scope ? examReceipt.parse(data) : undefined;
+      const receipt = paid ?? offlineReceipt.parse(data);
+      if (scope && paid && (examApproval(run.id, run.base, run.remote!.deadline, scope) !== run.remote!.approval ||
+          paid.testFile !== scope.testFile || paid.usage.input + paid.usage.output > scope.tokens))
+        throw Error("Exam receipt exceeds the approved scope or budget.");
       const bytes = await readEntry("revision.bundle");
       if (receipt.runId !== run.id || receipt.approval !== run.remote?.approval ||
           receipt.githubRunId !== githubId || receipt.base !== run.base ||
@@ -189,20 +228,26 @@ export class ActionsExecution {
         throw Error("Unexpected Actions bundle head.");
       await plumbing(repo, ["bundle", "unbundle", bundle]);
       const ancestry = (await plumbing(repo, ["rev-list", "--parents", "-n", "1", receipt.revision])).trim();
-      const diff = (await plumbing(repo, ["diff-tree", "--no-commit-id", "--name-status", "-r", receipt.base, receipt.revision])).trim();
-      const file = (await plumbing(repo, ["ls-tree", receipt.revision, "--", offlineMarker])).trim();
-      if (ancestry !== receipt.revision + " " + run.base || diff !== "A\t" + offlineMarker ||
-          !file.startsWith("100644 blob ") || await plumbing(repo, ["show", receipt.revision + ":" + offlineMarker]) !== "ok")
+      if (ancestry !== receipt.revision + " " + run.base)
+        throw Error("Remote revision must have exactly the approved parent.");
+      const files = await examFiles(repo, receipt.base, receipt.revision, scope?.paths ?? [offlineMarker]);
+      if (!scope && ((await plumbing(repo, ["ls-tree", run.base, "--", offlineMarker])).trim() ||
+          await plumbing(repo, ["show", receipt.revision + ":" + offlineMarker]) !== "ok"))
         throw Error("Remote revision exceeded the offline proof scope.");
       const tree = (await plumbing(repo, ["rev-parse", receipt.revision + "^{tree}"])).trim();
       const review = await renderTree(repo, run.id, run.base, run.base, tree);
       signal.throwIfAborted();
       if (run.remote!.stopped) return;
       await retainRevision(ledger, repo, task.id, run, review);
-      run.files = [offlineMarker];
+      run.files = files;
       run.revisionId = review.revision;
       run.remote!.revision = receipt.revision;
-      run.verification = { file: offlineTest, exitCode: 0, tests: receipt.tests, passed: receipt.passed };
+      run.verification = { file: scope?.testFile ?? offlineTest, exitCode: 0, tests: receipt.tests, passed: receipt.passed };
+      if (paid) Object.assign(run, {
+        model: paid.model, inputTokens: paid.usage.input, outputTokens: paid.usage.output,
+        totalTokens: paid.usage.input + paid.usage.output,
+        examResult: { kind: "done", message: "Hosted verifier passed. Revision is ready for human review." },
+      });
     } finally {
       await rm(temp, { recursive: true, force: true });
     }

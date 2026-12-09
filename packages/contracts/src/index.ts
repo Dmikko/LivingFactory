@@ -177,6 +177,18 @@ export interface RevisionEntry {
   created: string;
 }
 export interface RemoteRun {
+  exam?: {
+    issueId: string;
+    number: number;
+    approvalId: string;
+    taskId: string;
+    title: string;
+    instructions: string;
+    paths: string[];
+    testFile: string;
+    model: "gpt-6.2-sol";
+    tokens: number;
+  };
   approval: string;
   workflowId: number;
   workflowSha: string;
@@ -247,7 +259,7 @@ export const liveInput = taskInput
   .strict();
 export * from "./goals.ts";
 export interface Task {
-  exam?: { issueId: string; number: number; approvalId: string };
+  exam?: { issueId: string; number: number; approvalId: string; paths?: string[] };
   goal?: { id: string; revision: string; key: string };
   execution?: {
     retryLimit?: number;
