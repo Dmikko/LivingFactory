@@ -1,0 +1,8 @@
+# Apply only for the owner-authorized recovery of a previously generated result.
+services:
+  core:
+    environment:
+      FACTORY_REFINEMENT_RECOVERY_FILE: /run/secrets/refinement_recovery
+    secrets: [refinement_recovery]
+secrets:
+  refinement_recovery: {file: "${FACTORY_SECRETS_DIR:?}/refinement_recovery"}

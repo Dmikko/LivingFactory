@@ -58,6 +58,25 @@ export const specification = z
     "Specification exceeds the coding instruction budget.",
   );
 type Spec = z.infer<typeof specification>;
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
+const recoveryManifest = z.object({
+  issueId: z.int().positive(),
+  issueNumber: z.int().positive(),
+  executionId: z.string().regex(/^[1-9]\d*$/),
+  claimId: z.uuid(),
+  stamp: sha256,
+  outputHash: sha256,
+  spec: z.unknown(),
+}).strict();
+type RecoveryReceipt = {
+  executionId: string;
+  claimId: string;
+  stamp: string;
+  outputHash: string;
+  authorizedAt: string;
+  commentId?: number;
+  completedAt?: string;
+};
 type Attempt = {
   approval: string;
   taskId: string;
@@ -86,6 +105,7 @@ type Case = {
   claim?: { id: string; stamp: string; count: number; expires: number };
   fixtureClaim?: { id: string; stamp: string; expires: number; validated?: boolean };
   oneShotClaimed?: boolean;
+  recovery?: RecoveryReceipt;
   refinement?: { stamp: string; issueHash: string };
 };
 const fingerprint = (s: unknown) =>
@@ -287,6 +307,100 @@ export class Exam {
       this.busy = false;
     }
   }
+  async recoverRefinement(issueNumber: number, manifest: unknown) {
+    const saved = recoveryManifest.parse(manifest);
+    if (this.refinementMode !== "once" || saved.issueNumber !== issueNumber)
+      throw new Conflict("Recovery must target the configured one-shot issue.");
+    const spec = specification.parse(saved.spec);
+    if (fingerprint(saved.spec) !== saved.outputHash || fingerprint(spec) !== saved.outputHash)
+      throw new Conflict("Recovery output differs from the authorized specification.");
+
+    const issue = await this.owned(issueNumber);
+    if (issue.id !== saved.issueId || issue.number !== issueNumber || issue.state !== "open")
+      throw new Conflict("Recovery issue identity or state changed.");
+    const c = this.load(issue);
+    const comments = await this.gh.comments(issueNumber);
+    if (
+      !c.oneShotClaimed ||
+      c.claim?.id !== saved.claimId ||
+      c.claim.stamp !== saved.stamp ||
+      c.claim.count !== 1 ||
+      c.claim.expires >= Date.now() ||
+      !c.fixtureClaim?.validated ||
+      c.fixtureClaim.stamp !== saved.stamp ||
+      this.context(issue, comments).stamp !== saved.stamp
+    )
+      throw new Conflict("The expired one-shot claim or original issue input does not match.");
+
+    const marker = "spec-" + saved.stamp;
+    const body = JSON.stringify(spec, null, 2);
+    const published = comments.filter(
+      (comment) => comment.user.id === this.gh.bot && /^<!-- lf:spec-[a-f0-9]{64} -->/.test(comment.body),
+    );
+    if (!c.recovery) {
+      if (c.refinement || issue.labels[0]?.name !== "Ideas" || issue.labels.length !== 1 || comments.length)
+        throw new Conflict("Recovery requires the original Ideas label and no comments.");
+      c.recovery = {
+        executionId: saved.executionId,
+        claimId: saved.claimId,
+        stamp: saved.stamp,
+        outputHash: saved.outputHash,
+        authorizedAt: new Date().toISOString(),
+      };
+      // Persist the only permission to POST before contacting GitHub. If a
+      // response is lost, a subsequent startup can only reconcile the marker.
+      this.save(c);
+      await this.gh.comment(issueNumber, marker, body);
+    } else if (
+      c.recovery.executionId !== saved.executionId ||
+      c.recovery.claimId !== saved.claimId ||
+      c.recovery.stamp !== saved.stamp ||
+      c.recovery.outputHash !== saved.outputHash
+    ) {
+      throw new Conflict("A different recovery is already recorded.");
+    }
+
+    const confirmedComments = published.length ? comments : await this.gh.comments(issueNumber);
+    const candidates = published.length ? published : confirmedComments.filter(
+      (comment) => comment.user.id === this.gh.bot && /^<!-- lf:spec-[a-f0-9]{64} -->/.test(comment.body),
+    );
+    const existing = candidates[0];
+    if (
+      candidates.length !== 1 ||
+      existing?.body !== "<!-- lf:" + marker + " -->\n" + body ||
+      (c.recovery.commentId !== undefined && c.recovery.commentId !== existing.id)
+    )
+      throw new Conflict("Publication is uncertain or conflicts with GitHub. No second POST is allowed.");
+    const current = published.length ? issue : await this.owned(issueNumber);
+    const ideas = current.labels.some(({ name }) => name === "Ideas");
+    const ready = current.labels.some(({ name }) => name === "Ready for approval");
+    if (
+      current.id !== issue.id ||
+      current.state !== "open" ||
+      this.context(current, confirmedComments).stamp !== saved.stamp ||
+      (!ideas && !ready) ||
+      current.labels.length !== Number(ideas) + Number(ready)
+    )
+      throw new Conflict("Recovery cannot change the current issue labels.");
+
+    const receipt = {
+      executionId: saved.executionId,
+      commentId: existing.id,
+      outputHash: saved.outputHash,
+    };
+    if (c.recovery.completedAt) {
+      if (!ready || ideas)
+        throw new Conflict("The completed recovery's issue state changed.");
+      return receipt;
+    }
+    c.recovery.commentId = existing.id;
+    c.refinement = { stamp: saved.stamp, issueHash: fingerprint([issue.title, issue.body]) };
+    this.save(c);
+    if (ideas) await this.label(current, "Ideas", "Ready for approval");
+    c.recovery.completedAt = new Date().toISOString();
+    this.save(c);
+    return receipt;
+  }
   private async refine(
     { n, i, c, a, has }: ExamIssue,
     op: "claim" | "refined",
@@ -341,6 +455,7 @@ export class Exam {
     const once = this.refinementMode === "once";
     const source = once ? "Ideas" : "Refining";
     if (op === "claim") {
+      if (once && c.recovery) return { skip: true };
       if (exists) {
         if (has(source) && (!once || c.refinement?.stamp === stamp))
           await this.label(i, source, "Ready for approval");

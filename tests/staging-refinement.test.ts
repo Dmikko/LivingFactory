@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { Exam, specification } from "../apps/api/src/exam";
 import type { Comment, GitHubExam, Issue } from "../apps/api/src/github-exam";
 import { Ledger } from "../apps/api/src/ledger";
@@ -35,7 +36,7 @@ it("authenticates the private routes and limits them to intake of the staging is
   }
 });
 
-it("validates the fixture without GitHub writes and submits one real specification across repeated polls", async () => {
+function refinementFixture() {
   const issue: Issue = { id: 8, number: 7, state: "open", user: { id: 9, type: "User" }, labels: [{ name: "Ideas" }], title: "Queue count", body: "Show queue captions." };
   const comments: Comment[] = [];
   const github = {
@@ -55,6 +56,11 @@ it("validates the fixture without GitHub writes and submits one real specificati
   const live = new LiveFactory(ledger, ".", undefined, undefined, false);
   const instance = (mode: "fixture" | "once") =>
     new Exam(ledger, live, github as unknown as GitHubExam, undefined, mode);
+  return { issue, comments, github, instance };
+}
+
+it("validates the fixture without GitHub writes and submits one real specification across repeated polls", async () => {
+  const { issue, github, instance } = refinementFixture();
   const listener = stagingRefinement(instance("fixture"), 7, bearer);
   try {
     const post = (operation: "claim" | "refined", payload?: object) =>
@@ -92,4 +98,88 @@ it("validates the fixture without GitHub writes and submits one real specificati
   expect(await instance("once").action(7, "claim")).toEqual({ skip: true });
   expect(github.comment).toHaveBeenCalledTimes(1);
   expect(issue.labels).toEqual([{ name: "Ready for approval" }]);
+});
+
+async function recoveryFixture() {
+  const fixture = refinementFixture();
+  const { issue, instance } = fixture;
+  const preview = instance("fixture");
+  const previewClaim = await preview.action(issue.number, "claim");
+  await preview.action(issue.number, "refined", { ...previewClaim, spec });
+  const claim = await instance("once").action(issue.number, "claim");
+  const original = {
+    ...spec,
+    questions: ["First question?", "Second question?", "Third question?", "Fourth question?"],
+  };
+  const outputHash = createHash("sha256").update(JSON.stringify(original)).digest("hex");
+  const manifest = {
+    issueId: issue.id,
+    issueNumber: issue.number,
+    executionId: "43300",
+    claimId: claim.claimId,
+    stamp: claim.stamp,
+    outputHash,
+    spec: original,
+  };
+  return { ...fixture, claim, manifest };
+}
+
+it("recovers an expired one-shot result once and preserves every saved field", async () => {
+  const { issue, github, comments, instance, claim, manifest } = await recoveryFixture();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 240001);
+  try {
+    const exam = instance("once");
+    expect(await exam.action(issue.number, "claim")).toEqual({ skip: true });
+    await expect(exam.action(issue.number, "refined", { ...claim, spec })).rejects.toThrow("input changed");
+    const receipt = await exam.recoverRefinement(issue.number, manifest);
+    expect(receipt).toEqual({ executionId: "43300", commentId: 1, outputHash: manifest.outputHash });
+    expect(await instance("once").recoverRefinement(issue.number, manifest)).toEqual(receipt);
+    expect(await instance("once").action(issue.number, "claim")).toEqual({ skip: true });
+    expect(github.comment).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(comments[0].body.split("\n").slice(1).join("\n"))).toEqual(manifest.spec);
+    expect(issue.labels).toEqual([{ name: "Ready for approval" }]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("rejects a changed issue, mismatched output and an existing spec before making any write", async () => {
+  const { issue, comments, github, instance, manifest } = await recoveryFixture();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 240001);
+  try {
+    const exam = instance("once");
+    await expect(exam.recoverRefinement(issue.number, { ...manifest, issueId: 999 })).rejects.toThrow("identity");
+    await expect(exam.recoverRefinement(issue.number, { ...manifest, spec })).rejects.toThrow("differs");
+    issue.body = "Changed input.";
+    await expect(exam.recoverRefinement(issue.number, manifest)).rejects.toThrow("input");
+    issue.body = "Show queue captions.";
+    issue.labels = [{ name: "Approved" }];
+    await expect(exam.recoverRefinement(issue.number, manifest)).rejects.toThrow("Ideas");
+    issue.labels = [{ name: "Ideas" }];
+    comments.push({ id: 33, body: "<!-- lf:spec-" + manifest.stamp + " -->\nOld spec", user: { id: 10 }, created_at: "", updated_at: "" });
+    await expect(exam.recoverRefinement(issue.number, manifest)).rejects.toThrow("no comments");
+    expect(github.comment).not.toHaveBeenCalled();
+    expect(github.request).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("reconciles an interrupted comment POST only after the original marker is visible", async () => {
+  const { issue, github, instance, manifest } = await recoveryFixture();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 240001);
+  try {
+    const publish = github.comment.getMockImplementation()!;
+    github.comment.mockRejectedValueOnce(Error("Connection lost after POST"));
+    await expect(instance("once").recoverRefinement(issue.number, manifest)).rejects.toThrow("Connection lost");
+    await expect(instance("once").recoverRefinement(issue.number, manifest)).rejects.toThrow("uncertain");
+    expect(github.comment).toHaveBeenCalledTimes(1);
+    expect(github.request).not.toHaveBeenCalled();
+    await publish(issue.number, "spec-" + manifest.stamp, JSON.stringify(manifest.spec, null, 2));
+    await expect(instance("once").recoverRefinement(issue.number, manifest)).resolves.toMatchObject({ commentId: 1 });
+    expect(github.comment).toHaveBeenCalledTimes(1);
+    expect(issue.labels).toEqual([{ name: "Ready for approval" }]);
+  } finally {
+    clock.mockRestore();
+  }
 });

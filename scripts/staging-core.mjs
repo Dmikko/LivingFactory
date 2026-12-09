@@ -56,7 +56,19 @@ if (refinementMode) {
   const { address } = await lookup("lf-staging-refinement-core", { family: 4 });
   if (!Object.values(networkInterfaces()).flat().some((ip) => ip.address === address && !ip.internal))
     throw Error("The staging refinement address must belong to Core.");
-  const internal = stagingRefinement(exam, Number(required("FACTORY_REFINEMENT_ISSUE")), automation);
+  const issue = Number(required("FACTORY_REFINEMENT_ISSUE"));
+  if (process.env.FACTORY_REFINEMENT_RECOVERY_FILE) {
+    try {
+      const receipt = await exam.recoverRefinement(
+        issue,
+        JSON.parse(secret("FACTORY_REFINEMENT_RECOVERY")),
+      );
+      hub.log.info(receipt, "Staging refinement recovery verified");
+    } catch (error) {
+      hub.log.error({ message: error.message }, "Staging refinement recovery stopped");
+    }
+  }
+  const internal = stagingRefinement(exam, issue, automation);
   hub.addHook("preClose", () => internal.close());
   await internal.listen({ host: address, port: 8082 });
 }
