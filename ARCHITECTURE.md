@@ -1,6 +1,6 @@
 # Architecture
 
-## Runtime
+## Local runtime
 
 The root npm workspace contains a React/Vite client, a Fastify API and a shared contracts package. Node 24 executes the API’s erasable TypeScript directly. Vite forwards same-origin `/api` requests to the loopback API. The browser loads the Three.js scene on demand. Geometry, characters, terrain, bridges and the brand mark are original procedural assets. Fonts and icons ship locally through Fontsource and Lucide.
 
@@ -43,7 +43,7 @@ Live creation resolves the current Git commit and records the requested attempt.
 
 After the turn, the adapter can execute a reviewed test file through the sandboxed App Server command interface with an argv vector and a 60-second test timeout. The host collects changed paths against the approved starting commit, including untracked files. Cancellation signals the turn and terminates the owned transport. The overall deadline and observed-usage interruption also cover the verification phase.
 
-The service is for a trusted single-user machine. Loopback binding and browser same-origin checks protect the command routes. Other processes running as the same OS user remain within the trust boundary. SQLite snapshots and worktrees remain on disk until the operator archives them.
+The local service is for a trusted single-user machine. Loopback binding and browser same-origin checks protect the command routes. Other processes running as the same OS user remain within the trust boundary. SQLite snapshots and worktrees remain on disk until the operator archives them.
 
 ## Revision review and integration
 
@@ -74,3 +74,84 @@ One scheduler in the existing Fastify process reconciles SQLite state before dis
 The Git tree and Node test receipt must match the approved step scope. The Docker verifier checks the immutable candidate, reruns predecessor tests and runs the project suite. Only then can the scheduler advance `factory/goal-<id>` with a compare-and-swap. A plan without internal integration permission stops for explicit promotion of each verified revision. Failed gates retain their receipts. A reviewable failure can start a bounded Milestone 4 correction after backoff. Repeated diagnoses, interrupted runs, budget exhaustion and scope violations block the goal. Pausing stops dispatch and promotion while allowing in-flight work to finish. Cancellation interrupts active Codex execution.
 
 `config/goal-budgets.json` controls read-only planning limits, the UTC-day pool across goals, repair limits and model profiles. Run counts and dependency checks govern admission. Time limits interrupt the Codex transport. A running container check has its own timeout. Token cancellation follows provider notifications and may overshoot. Per-goal totals add the latest counters for each distinct planner and coding run, including repairs. Cached tokens are included in input. The Hub exposes the combined diff, exact head, verification results, task inspectors and decision history.
+
+## Protected staging
+
+```mermaid
+flowchart LR
+    Operator["Operator browser"] --> Hub["Private Netlify site<br/>React / Vite / Three.js Hub"]
+    Operator <-->|"HTTPS commands and SSE"| Caddy["Oracle Caddy"]
+    Caddy <--> Gateway["Gateway<br/>OAuth session, origin and CSRF checks"]
+    Gateway <-->|"GitHub OAuth and operator identity"| GitHub["GitHub App and repository<br/>Issues, labels, PRs"]
+    Gateway <-->|"Private Core bearer · 8081"| Core["Socket-free Core<br/>scheduler, exam lifecycle, event sink"]
+    Core <--> DB[("Staging PostgreSQL")]
+    Core --> Refs["Retained Git commits and receipts"]
+    N8N["n8n · LF-01 to LF-04"] <-->|"Private exam bearer · 8082"| Core
+    N8N -->|"LF-01 refinement credential"| Provider["Model provider"]
+    Core <-->|"App installation token"| GitHub
+    GitHub <-->|"Pinned dispatch and artifacts"| Host
+    subgraph Runner["Ephemeral GitHub-hosted Linux runner"]
+        Host["Trusted runner wrapper"] --> Agent["Isolated worktree<br/>Codex App Server container"]
+        Agent -->|"Closed Docker network"| Relay["Restricted model relay"]
+        Host -->|"Immutable candidate bundle"| Verify["Independent Docker verifier<br/>no network or credentials"]
+        Verify -->|"Test receipt"| Host
+    end
+    Relay -->|"Exam workflow only · provider credential"| Provider
+```
+
+The Hub reads shared projections in Demo and Live. The Oracle gateway handles GitHub OAuth with state and PKCE, checks the numeric operator identity and issues a short-lived in-memory session with a Secure, HttpOnly, SameSite=Lax cookie. It restricts browser origins and checks CSRF for mutations. Caddy exposes the gateway over TLS. Both Core ports are private. n8n uses a separate bearer on a dedicated Docker network to the exam listener. [Gateway](apps/api/src/gateway.ts) · [Staging Compose](ops/cloud/compose.staging.yaml) · [Refinement network](ops/cloud/compose.staging-refinement.yaml)
+
+Core commits projections and sequenced events through its single PostgreSQL writer before publishing SSE. It restores approvals, event history, exam cases, execution receipts and revisions after restart. An SSE reconnect can replay from `Last-Event-ID` within the retained window and reconcile with the current snapshot. Retained Git objects hold each verified candidate tree. Gateway sessions live in its own process. [Ledger](apps/api/src/ledger.ts) · [PostgreSQL adapter](apps/api/src/postgres.ts) · [Staging acceptance and recovery](docs/protected-staging.md)
+
+### Exam execution and QA
+
+LF-01 claims a refinement and passes it through the AI prompt. Core validates the schema and claim before the GitHub App posts a versioned specification. The owner can request a new refinement with `/refine`. LF-02 asks Core to dispatch after explicit owner approval, LF-03 collects results, and LF-04 reconciles PR and QA state. Core owns the transitions and GitHub writes. Approval binds the issue, current spec, base SHA, scope, test and execution limits. [Workflow exports](workflows/exam) · [Exam lifecycle](apps/api/src/exam.ts)
+
+The trusted wrapper checks out the pinned base and runs Codex App Server in a restricted container. GitHub credentials stay on the trusted side. The exam workflow restricts the model credential to the relay, which enforces the model and absolute deadline, preflights input and reserves allowed output before generation. The 32,000-token admission budget is subject to provider counting and reporting, so final billable usage can exceed it. The separate verifier runs against an immutable Git bundle, with no network or credentials. Core checks artifact identity, digests, commit ancestry, changed paths and independent test results before retaining the revision. [Exam workflow](.github/workflows/factory-exam.yml) · [Runner](scripts/run-actions-exam.mjs) · [Relay budget](ops/cloud/model-budget.mjs) · [Verifier](ops/verify-actions-exam.mjs)
+
+The sequence shows the intended enabled exam path. The staging acceptance boundary is manual LF-01 refinement and an independently verified offline Actions run. Schedules for LF-01–LF-04 and exam dispatch were disabled at the last verified release. [Evidence matrix](docs/cloud-exam.md#evidence-matrix)
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant GH as GitHub
+    participant N8N as n8n LF-01 to LF-04
+    participant Core
+    participant Job as Actions runner
+    participant Hub
+    Owner->>GH: Open Issue with Ideas
+    N8N->>Core: LF-01 claim current refinement
+    N8N->>N8N: Refine with AI and parse the specification
+    N8N->>Core: Submit specification and claim
+    Core->>GH: Validate, post one spec, set Ready for approval
+    opt Owner requests clarification
+        Owner->>GH: Post /refine with answers
+        N8N->>Core: LF-01 claim and submit a new revision
+        Core->>GH: Publish the validated revision
+    end
+    Owner->>GH: Review latest spec and apply Approved
+    N8N->>Core: LF-02 poll for eligible work
+    Core->>GH: Check approval, mark Building and dispatch pinned job
+    GH->>Job: Start isolated Codex attempt
+    Job->>Job: Run independent Docker verification
+    Job-->>GH: Upload receipt and Git bundle
+    N8N->>Core: LF-03 poll for result
+    Core->>GH: Reconcile job and download artifact
+    alt Receipt and candidate pass
+        Core-->>Hub: Persist revision and stream progress via SSE
+        N8N->>Core: LF-04 reconcile review
+        Core->>GH: Push exact issue branch, open one PR, set Your QA
+        alt Owner requests changes on verified head
+            Owner->>GH: Submit CHANGES_REQUESTED
+            N8N->>Core: LF-04 observe review
+            Core->>GH: Record feedback and set Ready for approval
+        else Owner merges exact verified head
+            Owner->>GH: Merge after review
+            N8N->>Core: LF-04 observe merge
+            Core->>GH: Set Done
+        end
+    else Question or failure
+        Core->>GH: Set Waiting for you or Stuck
+        Note over Owner,Core: A new attempt requires a fresh owner approval
+    end
+```
