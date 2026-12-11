@@ -6,34 +6,50 @@ import { examModel, examOutputTokens, examRequestLimit } from "../../apps/api/sr
 export function examModelBudget(limit) {
   if (!Number.isSafeInteger(limit) || limit < 1024 || limit > 32000)
     throw Error("Invalid exam model budget.");
-  let input = 0, output = 0, requests = 0, busy = false, blocked = false;
+  let input = 0, output = 0, requests = 0, checks = 0, outputCap = 0;
+  let busy = false, blocked = false, reservation;
   return {
     admit(body) {
       const max = Math.min(4096, examOutputTokens - output, limit - input - output);
-      if (busy || blocked || requests >= examRequestLimit || max < 16 ||
+      if (busy || blocked || checks >= examRequestLimit || max < 16 ||
           body.model !== examModel || body.stream !== true ||
           body.conversation || body.prompt ||
           !Array.isArray(body.input) ||
           body.input.some((item) => [item, ...(Array.isArray(item?.content) ? item.content : [])]
-            .some((part) => ["input_image", "input_file", "input_audio"].includes(part?.type))))
+            .some((part) => ["input_image", "input_file", "input_audio", "item_reference"].includes(part?.type))))
         return false;
       busy = true;
-      requests++;
-      body.max_output_tokens = Math.min(max, Number.isSafeInteger(body.max_output_tokens) && body.max_output_tokens >= 16
+      checks++;
+      outputCap = Math.min(max, Number.isSafeInteger(body.max_output_tokens) && body.max_output_tokens >= 16
         ? body.max_output_tokens : max);
+      body.max_output_tokens = outputCap;
       body.service_tier = "default";
       delete body.prompt_cache_retention;
       return true;
     },
-    finish(usage) {
-      if (!Number.isSafeInteger(usage?.input_tokens) || usage.input_tokens < 0 ||
-          !Number.isSafeInteger(usage?.output_tokens) || usage.output_tokens < 0) {
-        blocked = true;
-      } else {
-        input += usage.input_tokens;
-        output += usage.output_tokens;
-        blocked ||= input + output > limit || output > examOutputTokens;
+    reserve(countedInput) {
+      if (!busy || reservation || !Number.isSafeInteger(countedInput) || countedInput < 0)
+        throw Error("Invalid input token count.");
+      const reservedOutput = Math.min(outputCap, limit - input - output - countedInput);
+      if (reservedOutput < 16) return;
+      reservation = { input: countedInput, output: reservedOutput };
+      requests++;
+      return reservedOutput;
+    },
+    finish(usage, countFailed = false) {
+      blocked ||= countFailed;
+      if (reservation) {
+        if (!Number.isSafeInteger(usage?.input_tokens) || usage.input_tokens < 0 ||
+            !Number.isSafeInteger(usage?.output_tokens) || usage.output_tokens < 0) {
+          blocked = true;
+        } else {
+          input += usage.input_tokens;
+          output += usage.output_tokens;
+          blocked ||= usage.input_tokens > reservation.input || usage.output_tokens > reservation.output ||
+            input + output > limit || output > examOutputTokens;
+        }
       }
+      reservation = undefined;
       busy = false;
       return { input, output, requests, blocked };
     },

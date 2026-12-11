@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -55,6 +55,7 @@ it("blocks relay model changes and concurrent requests, and closes on missing or
     assert.equal(budget.admit(first),true);
     assert.equal(first.max_output_tokens,1024);
     assert.equal(budget.admit(request()),false);
+    assert.equal(budget.reserve(800),224);
     let usage;
     const frame = Buffer.from('data: {"type":"response.completed","response":{"usage":{"input_tokens":800,"output_tokens":50}}}\\n\\n');
     for await (const chunk of observeModelUsage([frame.subarray(0,30),frame.subarray(30)], value=>usage=value))
@@ -62,14 +63,116 @@ it("blocks relay model changes and concurrent requests, and closes on missing or
     assert.deepEqual(budget.finish(usage),{input:800,output:50,requests:1,blocked:false});
     const next=request();
     assert.equal(budget.admit(next),true);
-    assert.equal(next.max_output_tokens,174);
+    assert.equal(budget.reserve(175),undefined);
+    assert.deepEqual(budget.finish(),{input:800,output:50,requests:1,blocked:false});
+    assert.equal(budget.admit(request()),true);
+    assert.equal(budget.reserve(150),24);
     assert.equal(budget.finish({input_tokens:175,output_tokens:1}).blocked,true);
     assert.equal(budget.admit(request()),false);
     const missing=examModelBudget(1024);
     assert.equal(missing.admit(request()),true);
+    assert.equal(missing.reserve(800),224);
     assert.equal(missing.finish().blocked,true);
     assert.equal(missing.admit(request()),false);
+    const outputs=examModelBudget(32000);
+    for(let i=0;i<2;i++){
+      assert.equal(outputs.admit(request()),true);
+      assert.equal(outputs.reserve(100),4096);
+      outputs.finish({input_tokens:100,output_tokens:4096});
+    }
+    assert.equal(outputs.admit(request()),false);
+    const requests=examModelBudget(32000);
+    for(let i=0;i<12;i++){
+      assert.equal(requests.admit(request()),true);
+      assert.equal(requests.reserve(100),4096);
+      requests.finish({input_tokens:100,output_tokens:1});
+    }
+    assert.equal(requests.admit(request()),false);
   `], { windowsHide: true });
+});
+
+it("closes the expiring relay during a count and aborts in-flight generation during shutdown", () => {
+  execFileSync(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { once } from "node:events";
+    import { createModelRelay } from "./ops/cloud/model-egress.mjs";
+    const fixture = (deadline, transport) =>
+      createModelRelay({key:"local-fixture",tokens:32000,deadline,transport,report:()=>{}});
+    assert.throws(() => fixture(Date.now()-1,()=>{}), /deadline/);
+    assert.throws(() => fixture(undefined,()=>{}), /both/);
+    assert.throws(() => createModelRelay({key:"local-fixture",deadline:Date.now()+10000}), /both/);
+    for (const stage of ["count","generation"]) {
+      let markStarted;
+      const started = new Promise(resolve=>{markStarted=resolve;});
+      let markAborted;
+      const aborted = new Promise(resolve=>{markAborted=resolve;});
+      const paths=[];
+      const relay=fixture(Date.now()+(stage==="count"?500:10000), (url,{signal,body})=>{
+        paths.push(url);
+        const counting=url.endsWith("/input_tokens");
+        if (counting && stage==="generation")
+          return Promise.resolve(Response.json({object:"response.input_tokens",input_tokens:30000}));
+        if (!counting) assert.equal(JSON.parse(body).max_output_tokens,2000);
+        markStarted();
+        return new Promise((_,reject)=>{signal.addEventListener("abort",()=>{
+          markAborted(); reject(signal.reason);
+        },{once:true});});
+      });
+      relay.server.listen(0,"127.0.0.1");
+      await once(relay.server,"listening");
+      const port=relay.server.address().port;
+      const closed=once(relay.server,"close");
+      const request=fetch("http://127.0.0.1:"+port+"/v1/responses",{
+        method:"POST",body:JSON.stringify({input:[],model:"gpt-6.2-sol",stream:true}),
+      }).catch(()=>null);
+      await started;
+      if(stage==="generation") relay.shutdown();
+      await Promise.all([aborted,closed,request]);
+      assert.equal(paths.length,stage==="count"?1:2);
+      await assert.rejects(fetch("http://127.0.0.1:"+port+"/v1/responses",{method:"POST"}));
+    }
+  `], { windowsHide: true, timeout: 5000 });
+});
+
+it("fails closed on unavailable counts and rejects oversized input before contacting generation", () => {
+  execFileSync(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { once } from "node:events";
+    import { createModelRelay } from "./ops/cloud/model-egress.mjs";
+    const calls=[];
+    const {server,shutdown}=createModelRelay({
+      key:"local-fixture",tokens:32000,deadline:Date.now()+10000,report:()=>{},
+      transport:async (url,options)=>{
+        assert.ok(url.endsWith("/input_tokens"));
+        assert.deepEqual(JSON.parse(options.body),{model:"gpt-6.2-sol",input:[]});
+        calls.push(url);
+        return calls.length===1 ? Response.json({object:"response.input_tokens",input_tokens:32000})
+          : new Response(null,{status:503});
+      },
+    });
+    server.listen(0,"127.0.0.1");
+    await once(server,"listening");
+    try {
+      const url="http://127.0.0.1:"+server.address().port+"/v1/responses";
+      const send=()=>fetch(url,{method:"POST",body:JSON.stringify({input:[],model:"gpt-6.2-sol",stream:true})});
+      assert.equal((await send()).status,429);
+      assert.equal((await send()).status,502);
+      assert.equal((await send()).status,429);
+      assert.equal(calls.length,2);
+    } finally { shutdown(); }
+  `], { windowsHide: true, timeout: 5000 });
+});
+
+it("runs runner cleanup before termination exits", () => {
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { onExamTermination } from "./scripts/run-actions-exam.mjs";
+    import { writeSync } from "node:fs";
+    onExamTermination(()=>writeSync(1,"cleaned"));
+    process.emit("SIGTERM");
+    writeSync(1,"continued");
+  `], { windowsHide: true, encoding: "utf8", timeout: 5000 });
+  expect(result.status).toBe(143);
+  expect(result.stdout).toBe("cleaned");
 });
 
 it("rejects out-of-scope paths and executable changes in an otherwise valid Git candidate", async () => {

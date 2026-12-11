@@ -22,6 +22,18 @@ const git = (cwd, ...args) =>
 const docker = (...args) => run("docker", args).trim();
 const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
+export function onExamTermination(cleanup) {
+  const handlers = Object.entries({ SIGTERM: 143, SIGINT: 130, SIGHUP: 129 }).map(([signal, code]) => {
+    const handler = () => {
+      try { cleanup(); }
+      finally { process.exit(code); }
+    };
+    process.once(signal, handler);
+    return [signal, handler];
+  });
+  return () => { for (const [signal, handler] of handlers) process.off(signal, handler); };
+}
+
 export async function sealExamCandidate(tree, base, paths) {
   const entries = git(tree, "status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching", "-z").split("\0");
   assert.equal(entries.pop(), "");
@@ -52,7 +64,18 @@ async function generate(job, envelope, state, providerKey) {
   const relay = "lf-exam-relay-" + suffix;
   const agent = "lf-exam-agent-" + suffix;
   const user = process.getuid() + ":" + process.getgid();
-  let added = false;
+  let added = false, cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    for (const args of [["rm", "-f", relay], ["rm", "-f", agent], ["network", "rm", network]]) {
+      try { execFileSync("docker", args, { stdio: "ignore", timeout: 1200 }); }
+      catch { /* The individual container deadlines remain in force. */ }
+    }
+    try { if (added) git(".", "worktree", "remove", "--force", tree); }
+    finally { rmSync(root, { recursive: true, force: true }); }
+  };
+  const removeTerminationHandlers = onExamTermination(cleanup);
   try {
     assert.equal(git(".", "rev-parse", "HEAD"), envelope.base);
     git(".", "worktree", "add", "--detach", tree, envelope.base);
@@ -62,7 +85,8 @@ async function generate(job, envelope, state, providerKey) {
     docker("run", ...isolation, "-d", "--name", relay, "--user", user, "--network", "bridge",
       "--memory", "256m", "--cpus", "0.5",
       "--mount", "type=bind,source=" + credential + ",target=/run/secrets/openai_key,readonly",
-      "-e", "FACTORY_EXAM_TOKENS=" + job.tokens, "--entrypoint", "node",
+      "-e", "FACTORY_EXAM_TOKENS=" + job.tokens,
+      "-e", "FACTORY_EXAM_DEADLINE=" + envelope.deadline, "--entrypoint", "node",
       agentImage, "/opt/factory/ops/cloud/model-egress.mjs");
     docker("network", "connect", "--alias", "model-egress", network, relay);
     docker("run", ...isolation, "-d", "--name", agent, "--user", user, "--network", network,
@@ -71,7 +95,9 @@ async function generate(job, envelope, state, providerKey) {
       "--mount", "type=bind,source=" + tree + ",target=" + tree,
       "--mount", "type=bind,source=" + join(tree, ".git") + ",target=" + join(tree, ".git") + ",readonly",
       "-e", "HOME=/tmp", "-e", "CODEX_HOME=/home/node/.codex", "-e", "LF_MODEL_TRANSPORT=local-only",
-      "--entrypoint", "sleep", agentImage, String(examWallSeconds));
+      "-e", "FACTORY_EXAM_DEADLINE=" + envelope.deadline,
+      "--entrypoint", "node", agentImage, "-e",
+      "setTimeout(() => process.exit(0), Math.max(0, Number(process.env.FACTORY_EXAM_DEADLINE) - Date.now()))");
     docker("exec", agent, "node", "-e", `
       for (let i=0;i<20;i++) {
         try {
@@ -113,16 +139,8 @@ async function generate(job, envelope, state, providerKey) {
     git(tree, "bundle", "create", join(state, "revision.bundle"), envelope.base + "..HEAD");
     writeFileSync(join(state, "candidate.json"), JSON.stringify({ ...envelope, revision, usage }), { flag: "wx", mode: 0o600 });
   } finally {
-    for (const [command, name] of [["rm", agent], ["rm", relay], ["network", network]]) {
-      try {
-        if (command === "network") docker(command, "rm", name);
-        else docker(command, "-f", name);
-      } catch {
-        // The resource may have already been removed.
-      }
-    }
-    if (added) git(".", "worktree", "remove", "--force", tree);
-    rmSync(root, { recursive: true, force: true });
+    try { cleanup(); }
+    finally { removeTerminationHandlers(); }
   }
 }
 
