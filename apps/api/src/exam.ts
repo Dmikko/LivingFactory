@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { ReviewSnapshot, Task } from "@factory/contracts";
+import type { Execution, ReviewSnapshot, Task } from "@factory/contracts";
 import type { Issue, IssueEvent, Comment, GitHubExam } from "./github-exam.ts";
 import { Conflict, LiveFactory } from "./live.ts";
 import { Ledger } from "./ledger.ts";
 import { plumbing } from "./revision.ts";
 import { verifyIntegration, type Check } from "./verification.ts";
+import { examApproval, examFiles, examJob } from "./actions-exam.ts";
 
 export const states = [
   "Ideas",
@@ -91,6 +92,8 @@ type Attempt = {
   detail?: string;
   flagged?: boolean;
   published?: boolean;
+  prRequested?: boolean;
+  remote?: boolean;
   pr?: number;
   answer?: string;
   feedbackAfter?: string;
@@ -163,8 +166,10 @@ type PR = {
   state: string;
   merged_at: string | null;
   html_url: string;
+  user?: { id: number; type: string };
+  merged_by?: { id: number; type: string } | null;
   head: { sha: string; ref: string; repo: { full_name: string } | null };
-  base: { ref: string };
+  base: { ref: string; repo?: { full_name: string } };
 };
 type ExamIssue = {
   n: number;
@@ -787,6 +792,7 @@ export class Exam {
       this.live.approve(task.id, run.id, Date.now() + 1800000);
     }
     attempt.runId = run.id;
+    if (run.remote?.exam) attempt.remote = true;
     attempt.status = "running";
     this.save(c);
     await this.label(i, "Approved", "Building");
@@ -822,12 +828,14 @@ export class Exam {
       ["pending", "starting", "running", "verifying"].includes(r.status)
     )
       return { pending: true };
-    if (r.remote?.exam && r.status === "completed" && r.revisionId &&
-      r.remote.revision && r.verification?.exitCode === 0) {
+    if (r.remote?.exam && r.status === "completed") {
+      const { head, snapshot } = await this.verifiedRemoteCandidate(c, a, r);
       a.status = "verified";
-      a.revision = r.revisionId;
-      a.head = r.remote.revision;
-      a.detail = "Hosted verifier passed. Awaiting human review in the Hub.";
+      a.remote = true;
+      a.revision = snapshot.revision;
+      a.head = head;
+      a.flagged = c.attempts.some((prior) => prior.published && prior.flagged) || flagFiles(snapshot.files);
+      a.detail = "Hosted verifier passed. Ready for PR review.";
       this.save(c);
       return { status: a.status, revision: a.revision, taskId: a.taskId };
     }
@@ -885,10 +893,21 @@ export class Exam {
     return { status: a.status };
   }
   private async qa({ n, i, c, a, has }: ExamIssue) {
-    if (a && this.live.state.tasks.find((t) => t.id === a.taskId)
-      ?.execution?.runs.find((r) => r.id === a.runId)?.remote?.exam)
-      return { skip: true };
     if (!has("Building") && !has("Your QA")) return { skip: true };
+    const run = a && this.live.state.tasks.find((t) => t.id === a.taskId)
+      ?.execution?.runs.find((r) => r.id === a.runId);
+    const remote = a?.remote || Boolean(run?.remote?.exam);
+    if (remote) {
+      if (!a || !run || a.status !== "verified" || run.status !== "completed") return { skip: true };
+      const proof = await this.verifiedRemoteCandidate(c, a, run);
+      if (a.head !== proof.head || a.revision !== proof.snapshot.revision)
+        throw new Conflict("The QA attempt does not match the retained Actions revision.");
+      const approval = (await this.gh.events(n))
+        .findLast((event) => event.event === "labeled" && event.label?.name === "Approved");
+      if (String(approval?.id) !== a.approval ||
+        approval?.actor?.id !== this.gh.operator || approval.actor.type !== "User")
+        throw new Conflict("The verified Actions run lacks the latest human issue approval.");
+    }
     const branch = "issue-" + n,
       prs = await this.gh.pages<PR>(
         "/pulls?state=all&head=" +
@@ -896,16 +915,36 @@ export class Exam {
           "&base=" +
           encodeURIComponent(this.gh.base),
       );
-    let pr = prs.find(
+    const related = prs.filter(
       (p) =>
         p.head.repo?.full_name === this.gh.repo &&
         p.head.ref === branch &&
         p.base.ref === this.gh.base,
     );
+    if (remote && related.length > 1)
+      throw new Conflict("Multiple pull requests match the exam branch.");
+    let pr = related[0];
+    if (remote && pr && (pr.state === "closed" || pr.merged_at)) {
+      const detail = await this.gh.request<PR>("/pulls/" + pr.number);
+      if (detail.number !== pr.number)
+        throw new Conflict("GitHub returned a different exam pull request.");
+      pr = detail;
+    }
+    if (remote && pr) {
+      const prior = c.attempts.find((p) => p.published && p.pr === pr?.number && p.head === pr?.head.sha);
+      if (pr.user?.id !== this.gh.bot || pr.user.type !== "Bot" ||
+        pr.head.ref !== branch || pr.head.repo?.full_name !== this.gh.repo ||
+        pr.base.ref !== this.gh.base ||
+        pr.base.repo?.full_name !== this.gh.repo ||
+        (a?.pr !== undefined && pr.number !== a.pr) ||
+        (pr.head.sha !== a?.head && (!has("Building") || !prior || a?.base !== pr.head.sha)))
+        throw new Conflict("The exam PR does not match the verified issue branch.");
+    }
     if (
       pr?.merged_at &&
       !c.manual &&
-      (!a?.pr || a.pr !== pr.number || pr.head.sha !== a?.head)
+      (pr.head.sha !== a?.head ||
+        (a?.pr !== pr.number && !(remote && a?.pr === undefined && a?.prRequested)))
     )
       throw new Conflict("Merged head differs from verified revision.");
     if (
@@ -920,6 +959,12 @@ export class Exam {
       return { closed: true };
     }
     if (pr?.merged_at) {
+      if (remote) {
+        if (!a || pr.merged_by?.id !== this.gh.operator || pr.merged_by.type !== "User")
+          throw new Conflict("The operator must merge the exact verified exam PR.");
+        a.pr = pr.number;
+        this.save(c);
+      }
       await this.label(i, has("Your QA") ? "Your QA" : "Building", "Done");
       return { done: true };
     }
@@ -930,7 +975,7 @@ export class Exam {
     if (pr && has("Your QA") && a?.pr === pr.number) {
       const reviews = await this.gh.pages<{
         id: number;
-        user: { id: number };
+        user: { id: number; type?: string };
         state: string;
         body: string;
         submitted_at: string;
@@ -940,6 +985,7 @@ export class Exam {
         .filter(
           (v) =>
             v.user.id === this.gh.operator &&
+            (!remote || v.user.type === "User") &&
             v.commit_id === a.head &&
             ["APPROVED", "CHANGES_REQUESTED"].includes(v.state),
         )
@@ -966,11 +1012,8 @@ export class Exam {
         return { closed: true };
       }
     }
-    if (!a || a.status !== "verified" || !a.head || !has("Building"))
+    if (!a || !run || run.status !== "completed" || a.status !== "verified" || !a.head || !has("Building"))
       return { skip: true };
-    const run = this.live.state.tasks
-      .find((t) => t.id === a.taskId)
-      ?.execution?.runs.find((r) => r.id === a.runId);
     const body = [
       "Issue #" + n,
       "Factory task " + a.taskId + " · run " + a.runId,
@@ -983,6 +1026,7 @@ export class Exam {
         ")",
       "Implementation: " + publicNote(run?.examResult?.message ?? a.spec.what),
       "Independent verification at " + a.head,
+      ...(remote ? ["Actions run " + run.remote?.githubId] : []),
       ...a.checks.map((k) => "- " + k.name + " · exit " + k.exit),
       a.flagged
         ? "Flagged: existing tests or GitHub automation changed. Review before merging."
@@ -990,21 +1034,49 @@ export class Exam {
     ].join("\n");
     if (pr && pr.state !== "open")
       throw new Conflict("Previous PR is closed; operator decision required.");
-    await this.gh.git(this.live.repo, [
-      "push",
-      this.gh.remote,
-      a.head + ":refs/heads/" + branch,
-    ]);
-    a.published = true;
-    this.save(c);
-    if (pr) await this.gh.request("/pulls/" + pr.number, "PATCH", { body });
-    else
+    if (remote && !pr && c.attempts.some((attempt) => attempt.prRequested || attempt.pr))
+      return { pending: true };
+    if (remote) {
+      const approvedBase = c.attempts.find((attempt) => attempt.published)?.base ?? a.base;
+      await this.gh.git(this.live.repo, ["fetch", "--no-tags", this.gh.remote, "refs/heads/" + this.gh.base]);
+      try {
+        await plumbing(this.live.repo, ["merge-base", "--is-ancestor", approvedBase, "FETCH_HEAD"]);
+      } catch {
+        throw new Conflict("The exam branch no longer contains the approved base.");
+      }
+    }
+    if (!remote || !a.published || (pr && pr.head.sha !== a.head)) {
+      await this.gh.git(this.live.repo, [
+        "push",
+        this.gh.remote,
+        a.head + ":refs/heads/" + branch,
+      ]);
+      a.published = true;
+      this.save(c);
+    }
+    if (pr) {
+      if (!remote || (!a.prRequested && a.pr !== pr.number)) {
+        const updated = await this.gh.request<PR>("/pulls/" + pr.number, "PATCH", { body });
+        if (remote) pr = updated;
+      }
+    } else {
+      if (remote) {
+        // Reconcile an unknown POST result by looking up the App's PR on the
+        // next poll. The request is never issued again for this issue.
+        a.prRequested = true;
+        this.save(c);
+      }
       pr = await this.gh.request<PR>("/pulls", "POST", {
         head: branch,
         base: this.gh.base,
         title: i.title.slice(0, 160),
         body,
       });
+    }
+    if (remote && (pr.user?.id !== this.gh.bot || pr.user.type !== "Bot" ||
+      pr.head.sha !== a.head || pr.head.ref !== branch || pr.head.repo?.full_name !== this.gh.repo ||
+      pr.base.ref !== this.gh.base || pr.base.repo?.full_name !== this.gh.repo))
+      throw new Conflict("GitHub did not return the exact verified exam PR.");
     a.pr = pr.number;
     this.save(c);
     if (a.flagged)
@@ -1014,6 +1086,43 @@ export class Exam {
         });
     await this.label(i, "Building", "Your QA");
     return { pr: pr.number };
+  }
+  private async verifiedRemoteCandidate(c: Case, a: Attempt, run: Execution) {
+    const remote = run.remote;
+    const scope = examJob.safeParse(remote?.exam);
+    const verification = run.verification;
+    if (
+      !scope.success || !remote?.dispatchRequested || !remote.githubId || !remote.workflowId ||
+      !/^[a-f0-9]{40}$/.test(remote.workflowSha) || !sha256.safeParse(remote.examReceiptSha256).success ||
+      typeof remote.runnerSeconds !== "number" || !Number.isFinite(remote.runnerSeconds) ||
+      remote.runnerSeconds < 0 || remote.runnerSeconds > 600 || remote.stopped || run.status !== "completed" ||
+      run.decision !== "approved" || run.examResult?.kind !== "done" || run.id !== a.runId ||
+      run.base !== a.base || !run.revisionId || !remote.revision ||
+      scope.data.issueId !== c.id || scope.data.number !== c.number ||
+      scope.data.taskId !== a.taskId || scope.data.approvalId !== a.approval ||
+      scope.data.testFile !== a.spec.testFile || fingerprint(scope.data.paths) !== fingerprint(a.spec.paths) ||
+      examApproval(run.id, run.base, remote.deadline, scope.data) !== remote.approval ||
+      verification?.file !== a.spec.testFile || verification.exitCode !== 0 ||
+      !Number.isSafeInteger(verification.tests) || verification.tests < 1 ||
+      verification.passed !== verification.tests
+    )
+      throw new Conflict("An approved and verified Actions receipt is required.");
+    const row = this.ledger.db.prepare(
+      "SELECT source_commit,snapshot FROM revisions WHERE task_id=? AND run_id=? AND revision=?",
+    ).get(a.taskId, run.id, run.revisionId);
+    const head = remote.revision;
+    if (row?.source_commit !== head || !/^[a-f0-9]{40}$/.test(head))
+      throw new Conflict("The exact Actions commit must be retained for review.");
+    const snapshot = JSON.parse(String(row.snapshot)) as ReviewSnapshot;
+    if (!snapshot.eligible || snapshot.revision !== run.revisionId || snapshot.base !== a.base ||
+      (await plumbing(this.live.repo, ["rev-parse", head + "^{tree}"])).trim() !== snapshot.tree ||
+      (await plumbing(this.live.repo, ["rev-list", "--parents", "-n", "1", head])).trim() !== head + " " + a.base)
+      throw new Conflict("The retained Actions revision differs from its approved base or tree.");
+    const files = await examFiles(this.live.repo, a.base, head, scope.data.paths);
+    if (fingerprint(files) !== fingerprint(run.files) ||
+      fingerprint([...files].sort()) !== fingerprint(snapshot.files.map(({ path }) => path).sort()))
+      throw new Conflict("The retained Actions revision differs from the verified file list.");
+    return { head, snapshot };
   }
   private async verifyCandidate(c: Case, a: Attempt, task: Task) {
     const r = task.execution!.runs.at(-1)!;

@@ -209,7 +209,8 @@ export class ActionsExecution {
         encoding: "buffer", timeout: 5000, maxBuffer: 65536,
       })).stdout;
       const scope = run.remote?.exam;
-      const data: unknown = JSON.parse((await readEntry("receipt.json")).toString());
+      const receiptBytes = await readEntry("receipt.json");
+      const data: unknown = JSON.parse(receiptBytes.toString());
       const paid = scope ? examReceipt.parse(data) : undefined;
       const receipt = paid ?? offlineReceipt.parse(data);
       if (scope && paid && (examApproval(run.id, run.base, run.remote!.deadline, scope) !== run.remote!.approval ||
@@ -238,10 +239,11 @@ export class ActionsExecution {
       const review = await renderTree(repo, run.id, run.base, run.base, tree);
       signal.throwIfAborted();
       if (run.remote!.stopped) return;
-      await retainRevision(ledger, repo, task.id, run, review);
+      await retainRevision(ledger, repo, task.id, run, review, paid ? receipt.revision : undefined);
       run.files = files;
       run.revisionId = review.revision;
       run.remote!.revision = receipt.revision;
+      if (paid) run.remote!.examReceiptSha256 = createHash("sha256").update(receiptBytes).digest("hex");
       run.verification = { file: scope?.testFile ?? offlineTest, exitCode: 0, tests: receipt.tests, passed: receipt.passed };
       if (paid) Object.assign(run, {
         model: paid.model, inputTokens: paid.usage.input, outputTokens: paid.usage.output,

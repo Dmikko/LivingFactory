@@ -24,6 +24,7 @@ export function stagingRefinement(
   if (execution) {
     internal.get("/v1/candidates/dispatch", () => exam.list("dispatch", issue));
     internal.get("/v1/candidates/results", () => exam.list("results", issue));
+    internal.get("/v1/candidates/qa", () => exam.list("qa", issue));
   }
   internal.post<{
     Params: { number: string; operation: string };
@@ -33,7 +34,7 @@ export function stagingRefinement(
     if (
       number !== String(issue) ||
       (operation !== "claim" && operation !== "refined" &&
-        !(execution && (operation === "dispatch" || operation === "result")))
+        !(execution && (operation === "dispatch" || operation === "result" || operation === "qa")))
     )
       return reply.code(404).send();
     return exam.action(issue, operation, req.body ?? {});

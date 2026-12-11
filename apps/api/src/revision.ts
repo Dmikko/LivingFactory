@@ -266,6 +266,7 @@ export async function retainRevision(
   taskId: string,
   run: Execution,
   s: ReviewSnapshot,
+  sourceCommit?: string,
 ) {
   if (!s.eligible)
     throw new ReviewError("A complete reviewable snapshot is required.");
@@ -274,9 +275,19 @@ export async function retainRevision(
       "SELECT source_commit FROM revisions WHERE task_id=? AND run_id=? AND revision=?",
     )
     .get(taskId, run.id, s.revision);
-  if (existing) return String(existing.source_commit);
+  if (existing) {
+    if (sourceCommit && sourceCommit !== existing.source_commit)
+      throw new ReviewError("The verified source commit differs from the retained revision.");
+    return String(existing.source_commit);
+  }
   const parent = run.followUp?.sourceCommit ?? run.base;
-  let commit = (
+  if (sourceCommit && (
+    !/^[a-f0-9]{40,64}$/.test(sourceCommit) ||
+    (await plumbing(repo, ["rev-parse", sourceCommit + "^{tree}"])).trim() !== s.tree ||
+    (await plumbing(repo, ["rev-list", "--parents", "-n", "1", sourceCommit])).trim() !== sourceCommit + " " + parent
+  ))
+    throw new ReviewError("The verified source commit does not match the retained revision.");
+  let commit = sourceCommit ?? (
     await plumbing(repo, [
       "-c",
       "user.name=Living Factory",
@@ -303,8 +314,8 @@ export async function retainRevision(
       await plumbing(repo, ["rev-parse", "--verify", ref + "^{commit}"])
     ).trim();
     if (
-      (await plumbing(repo, ["rev-parse", commit + "^{tree}"])).trim() !==
-      s.tree
+      (sourceCommit && commit !== sourceCommit) ||
+      (await plumbing(repo, ["rev-parse", commit + "^{tree}"])).trim() !== s.tree
     )
       throw new ReviewError("Revision reference mismatch.");
   }

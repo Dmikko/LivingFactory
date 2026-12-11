@@ -28,6 +28,7 @@ export type IssueEvent = {
 };
 export class GitHubExam {
   private cached?: { value: string; until: number };
+  private publicationToken?: { value: string; until: number };
   readonly repo: string;
   readonly operator: number;
   readonly bot: number;
@@ -71,8 +72,10 @@ export class GitHubExam {
     this.intakeOnly = config.intakeOnly ?? false;
     this.stagingDispatch = config.stagingDispatch ?? false;
   }
-  private async token() {
-    if (this.cached && this.cached.until > Date.now()) return this.cached.value;
+  private async token(publication = false) {
+    const scoped = this.stagingDispatch && publication;
+    const cached = scoped ? this.publicationToken : this.cached;
+    if (cached && cached.until > Date.now()) return cached.value;
     const t = Math.floor(Date.now() / 1000),
       b64 = (v: object) => Buffer.from(JSON.stringify(v)).toString("base64url"),
       unsigned =
@@ -95,7 +98,9 @@ export class GitHubExam {
         },
         body: JSON.stringify({
           repository_ids: [this.repoId],
-          permissions: this.stagingDispatch
+          permissions: scoped
+            ? { contents: "write", pull_requests: "write" }
+            : this.stagingDispatch
             ? { issues: "write", contents: "read" }
             : this.intakeOnly
             ? { issues: "write" }
@@ -108,17 +113,19 @@ export class GitHubExam {
     if (!r.ok)
       throw Error("GitHub installation authentication failed: " + r.status);
     const data = await r.json();
-    this.cached = {
+    const minted = {
       value: data.token,
       until: Date.parse(data.expires_at) - 120000,
     };
-    return this.cached.value;
+    if (scoped) this.publicationToken = minted;
+    else this.cached = minted;
+    return minted.value;
   }
   async request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     const route = path.split("?")[0];
     const allowed =
       method === "GET"
-        ? /^\/(?:issues(?:\/\d+(?:\/(?:comments|events))?)?|pulls(?:\/\d+\/reviews)?)$/.test(
+        ? /^\/(?:issues(?:\/\d+(?:\/(?:comments|events))?)?|pulls(?:\/\d+(?:\/reviews)?)?)$/.test(
             route,
           )
         : method === "POST"
@@ -134,7 +141,7 @@ export class GitHubExam {
     const r = await fetch("https://api.github.com/repos/" + this.repo + path, {
       method,
       headers: {
-        Authorization: "Bearer " + (await this.token()),
+        Authorization: "Bearer " + (await this.token(route.startsWith("/pulls"))),
         Accept: "application/vnd.github+json",
         "Content-Type": "application/json",
       },
@@ -192,7 +199,7 @@ export class GitHubExam {
       !args[2].endsWith(":refs/heads/" + this.base);
     if (!fetching && !publishing)
       throw Error("Unsupported exam Git operation.");
-    const token = await this.token(),
+    const token = await this.token(publishing),
       auth = Buffer.from("x-access-token:" + token).toString("base64");
     try {
       return (

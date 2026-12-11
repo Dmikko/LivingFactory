@@ -39,6 +39,12 @@ flowchart LR
 8. Connect n8n privately to the core control network or a restricted internal TLS route. The exports resolve `http://core:8082` on that network. Bind the credential named **Living Factory internal bearer** to an HTTP header named `Authorization` with value `Bearer <exam token>`. Bind **Living Factory refinement project** in LF-01 and review model choice. Import as four new **inactive** workflows. Inspect the graph and credentials, then activate only after owner approval.
 9. Run the deployed sign-in check with `LF_BROWSER_URL` set to the approved staging origin and `npx playwright test -c playwright.cloud.config.ts`. Complete real GitHub sign-in as the allowlisted owner, inspect Demo and Live SSE, disconnect/reconnect, and confirm the sequence and snapshot in the browser. Direct requests without the session should return 401. Only these staging steps establish deployed acceptance.
 
+## Remote exam PR and QA
+
+With staging exam Actions enabled, LF-03 records the verified result and LF-04 can advance that issue through QA on the private listener. Core rechecks the retained Actions receipt, the human issue approval, the exact commit and its file scope before publishing to `issue-<number>`. The configured exam branch must still contain the approved starting base. LF-04 uses the same repository installation and needs Contents and Pull requests write in addition to the issue permissions used by intake. Keep LF-04 inactive until explicitly authorized.
+
+Core records the PR request before sending it to GitHub. If the response is lost, the next poll can adopt the App-authored PR with the verified head. If GitHub has no matching PR, Core leaves publication pending for operator review. Only the operator's review on the verified SHA can request changes, and only the operator's merge of that PR marks the issue Done.
+
 ## Recovery and rollback
 
 The local PostgreSQL 16 rehearsal populated all seven tables. It migrated 59 events, a snapshot, one review, one audit entry, two linked revisions, one goal and one exam case. The 17,791-byte custom archive restored into a second database with identical row contents. A separate container test started the packaged gateway and core, checked private-route rejection and readiness, restarted the core and retrieved the same Demo task ID. Reproduce it with `node scripts/check-cloud-stack.mjs` after building the staging-tagged images. The historical SQLite ledger remained locked by the running local Hub. Its maintenance-window rehearsal is still required.

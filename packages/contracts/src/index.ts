@@ -198,6 +198,7 @@ export interface RemoteRun {
   stopped?: "cancelled" | "timed_out";
   revision?: string;
   runnerSeconds?: number;
+  examReceiptSha256?: string;
 }
 export interface Execution {
   remote?: RemoteRun;
