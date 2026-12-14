@@ -15,12 +15,24 @@ const isolation = [
 ];
 const agentImage = "living-factory-agent:5.5";
 const run = (binary, args, cwd) => execFileSync(binary, args, {
-  cwd, encoding: "utf8", maxBuffer: 1024 * 1024, timeout: 90000,
+  cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  maxBuffer: 1024 * 1024, timeout: 90000,
 });
 const git = (cwd, ...args) =>
   run("git", ["--no-replace-objects", "--literal-pathspecs", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], cwd).trimEnd();
 const docker = (...args) => run("docker", args).trim();
 const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+
+function examFailureCategory(error) {
+  if (error?.code === "CODEX_PROCESS_EXIT") return "codex-process-exited";
+  if (error?.code === "ETIMEDOUT" || error?.name === "TimeoutError") return "timeout";
+  if (error?.code === "ENOENT") return "missing-resource";
+  if (error?.code === "EACCES" || error?.code === "EPERM") return "permission-denied";
+  if (Number.isInteger(error?.status)) return "command-failed";
+  if (error?.name === "ZodError" || error?.name === "AssertionError" ||
+      error?.name === "SyntaxError") return "validation-failed";
+  return "operation-failed";
+}
 
 export function onExamTermination(cleanup) {
   const handlers = Object.entries({ SIGTERM: 143, SIGINT: 130, SIGHUP: 129 }).map(([signal, code]) => {
@@ -54,13 +66,15 @@ export async function sealExamCandidate(tree, base, paths) {
   return revision;
 }
 
-async function generate(job, envelope, state, providerKey) {
+async function generate(job, envelope, state, providerKey, setPhase, startupOnly, image = agentImage) {
+  setPhase("relay-credential");
   assert.ok(providerKey, "The protected exam environment credential is missing.");
   const root = mkdtempSync(join(tmpdir(), "factory-exam-"));
   const tree = join(root, "tree");
   const credential = join(root, "relay-key");
   const suffix = envelope.runId.replaceAll("-", "");
   const network = "lf-exam-net-" + suffix;
+  const relayNetwork = startupOnly ? network + "-offline" : "bridge";
   const relay = "lf-exam-relay-" + suffix;
   const agent = "lf-exam-agent-" + suffix;
   const user = process.getuid() + ":" + process.getgid();
@@ -68,7 +82,9 @@ async function generate(job, envelope, state, providerKey) {
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
-    for (const args of [["rm", "-f", relay], ["rm", "-f", agent], ["network", "rm", network]]) {
+    const resources = [["rm", "-f", relay], ["rm", "-f", agent], ["network", "rm", network]];
+    if (startupOnly) resources.push(["network", "rm", relayNetwork]);
+    for (const args of resources) {
       try { execFileSync("docker", args, { stdio: "ignore", timeout: 1200 }); }
       catch { /* The individual container deadlines remain in force. */ }
     }
@@ -77,18 +93,25 @@ async function generate(job, envelope, state, providerKey) {
   };
   const removeTerminationHandlers = onExamTermination(cleanup);
   try {
+    setPhase("worktree");
     assert.equal(git(".", "rev-parse", "HEAD"), envelope.base);
     git(".", "worktree", "add", "--detach", tree, envelope.base);
     added = true;
+    setPhase("relay-credential");
     writeFileSync(credential, providerKey, { mode: 0o400, flag: "wx" });
+    setPhase("docker-network");
     docker("network", "create", "--internal", network);
-    docker("run", ...isolation, "-d", "--name", relay, "--user", user, "--network", "bridge",
+    if (startupOnly) docker("network", "create", "--internal", relayNetwork);
+    setPhase("relay-start");
+    docker("run", ...isolation, "-d", "--name", relay, "--user", user, "--network", relayNetwork,
       "--memory", "256m", "--cpus", "0.5",
       "--mount", "type=bind,source=" + credential + ",target=/run/secrets/openai_key,readonly",
       "-e", "FACTORY_EXAM_TOKENS=" + job.tokens,
       "-e", "FACTORY_EXAM_DEADLINE=" + envelope.deadline, "--entrypoint", "node",
-      agentImage, "/opt/factory/ops/cloud/model-egress.mjs");
+      image, "/opt/factory/ops/cloud/model-egress.mjs");
+    setPhase("relay-attach");
     docker("network", "connect", "--alias", "model-egress", network, relay);
+    setPhase("agent-start");
     docker("run", ...isolation, "-d", "--name", agent, "--user", user, "--network", network,
       "--memory", "1200m", "--cpus", "1", "--workdir", tree,
       "--tmpfs", "/home/node/.codex:rw,size=96m,mode=0700,uid=" + process.getuid() + ",gid=" + process.getgid(),
@@ -96,8 +119,9 @@ async function generate(job, envelope, state, providerKey) {
       "--mount", "type=bind,source=" + join(tree, ".git") + ",target=" + join(tree, ".git") + ",readonly",
       "-e", "HOME=/tmp", "-e", "CODEX_HOME=/home/node/.codex", "-e", "LF_MODEL_TRANSPORT=local-only",
       "-e", "FACTORY_EXAM_DEADLINE=" + envelope.deadline,
-      "--entrypoint", "node", agentImage, "-e",
+      "--entrypoint", "node", image, "-e",
       "setTimeout(() => process.exit(0), Math.max(0, Number(process.env.FACTORY_EXAM_DEADLINE) - Date.now()))");
+    setPhase("relay-readiness");
     docker("exec", agent, "node", "-e", `
       for (let i=0;i<20;i++) {
         try {
@@ -111,6 +135,7 @@ async function generate(job, envelope, state, providerKey) {
     const codex = new LocalCodex({
       model: job.model,
       binary: fileURLToPath(new URL("../ops/cloud/run-actions-codex.sh", import.meta.url)),
+      onPhase: setPhase,
     });
     const task = {
       id: job.taskId,
@@ -124,15 +149,22 @@ async function generate(job, envelope, state, providerKey) {
     };
     const controller = new globalThis.AbortController();
     const deadline = globalThis.AbortSignal.timeout(Math.max(1, envelope.deadline - Date.now()));
+    if (startupOnly) {
+      await codex.probeHostedStartup(task, tree, deadline);
+      console.log("Hosted App Server startup and isolated relay verified without a model turn.");
+      return;
+    }
     await codex.run(task, tree, { emit() {} }, globalThis.AbortSignal.any([controller.signal, deadline]), (update) => {
       if (typeof update.totalTokens === "number" && update.totalTokens > job.tokens) controller.abort("budget");
     });
+    setPhase("relay-usage");
     docker("rm", "-f", agent);
     const summary = JSON.parse(docker("logs", relay).split("\n").at(-1));
     assert.equal(summary.blocked, false);
     const usage = examUsage.parse({ input: summary.input, output: summary.output, requests: summary.requests });
     assert.ok(usage.input + usage.output <= job.tokens, "Hosted token budget exceeded.");
     docker("rm", "-f", relay);
+    setPhase("candidate-seal");
     const revision = await sealExamCandidate(tree, envelope.base, job.paths);
     git(tree, "bundle", "create", join(state, "source.bundle"), "HEAD");
     chmodSync(join(state, "source.bundle"), 0o644);
@@ -144,11 +176,13 @@ async function generate(job, envelope, state, providerKey) {
   }
 }
 
-async function verify(job, envelope, state, receiptDir) {
+async function verify(job, envelope, state, receiptDir, setPhase) {
+  setPhase("candidate-envelope");
   const candidate = JSON.parse(readFileSync(join(state, "candidate.json"), "utf8"));
   for (const [key, value] of Object.entries(envelope)) assert.equal(candidate[key], value);
   assert.match(candidate.revision, /^[a-f0-9]{40}$/);
   const bundle = join(state, "source.bundle");
+  setPhase("independent-verification");
   const result = run("docker", [
     "run", ...isolation, "--network", "none", "--user", "1000:1000",
     "--memory", "4g", "--cpus", "2", "--tmpfs", "/work:rw,exec,size=2g,mode=1777",
@@ -158,6 +192,7 @@ async function verify(job, envelope, state, receiptDir) {
     "verify", candidate.revision, job.testFile,
   ]);
   const checks = JSON.parse(result.trim());
+  setPhase("verified-receipt");
   const artifact = join(state, "revision.bundle");
   const receipt = examReceipt.parse({
     runId: envelope.runId, approval: envelope.approval, githubRunId: envelope.githubRunId,
@@ -169,7 +204,7 @@ async function verify(job, envelope, state, receiptDir) {
   writeFileSync(join(receiptDir, "receipt.json"), JSON.stringify(receipt), { flag: "wx", mode: 0o600 });
 }
 
-async function main() {
+async function main(setPhase) {
   const key = process.env.FACTORY_MODEL_KEY;
   delete process.env.FACTORY_MODEL_KEY;
   const job = examJob.parse(JSON.parse(process.env.FACTORY_EXAM));
@@ -186,14 +221,21 @@ async function main() {
   assert.ok(Number.isSafeInteger(envelope.githubRunId) && envelope.githubRunId > 0);
   assert.ok(envelope.deadline > Date.now() && envelope.deadline <= Date.now() + examWallSeconds * 1000);
   const [mode, state, receiptDir] = process.argv.slice(2);
-  if (mode === "generate") {
+  if (mode === "generate" || mode === "startup-smoke") {
+    setPhase("runner-state-directory");
     mkdirSync(state, { mode: 0o700 });
-    await generate(job, envelope, state, key);
-  } else if (mode === "verify") await verify(job, envelope, state, receiptDir);
+    const startupOnly = mode === "startup-smoke";
+    await generate(job, envelope, state, startupOnly ? "offline-dummy-credential" : key,
+      setPhase, startupOnly, startupOnly ? receiptDir : undefined);
+  } else if (mode === "verify") await verify(job, envelope, state, receiptDir, setPhase);
   else throw Error("Unsupported exam workflow step.");
 }
 
 if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
-  try { await main(); }
-  catch { console.error("Approved exam execution or verification failed."); process.exitCode = 1; }
+  let phase = "approved-envelope";
+  try { await main(value => { phase = value; }); }
+  catch (error) {
+    console.error(`Hosted exam failed (phase=${phase}, category=${examFailureCategory(error)}).`);
+    process.exitCode = 1;
+  }
 }

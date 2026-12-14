@@ -94,8 +94,8 @@ function executable() {
 // stay outside the Hub event stream, including on protocol failures.
 export class LocalCodex implements CodexAppServerAdapter {
   readonly mode = "live" as const;
-  private readonly hostedExam?: { model: string; binary: string };
-  constructor(hostedExam?: { model: string; binary: string }) {
+  private readonly hostedExam?: { model: string; binary: string; onPhase?: (phase: string) => void };
+  constructor(hostedExam?: { model: string; binary: string; onPhase?: (phase: string) => void }) {
     this.hostedExam = hostedExam;
   }
   async plan(
@@ -138,6 +138,10 @@ export class LocalCodex implements CodexAppServerAdapter {
   ) {
     await this.session(task, cwd, sink, signal, update, false);
   }
+  async probeHostedStartup(task: Task, cwd: string, signal: AbortSignal) {
+    if (!this.hostedExam) throw new Error("Hosted Codex configuration is required.");
+    await this.session(task, cwd, { emit() {} }, signal, () => {}, false, true);
+  }
   private async session(
     task: Pick<Task, "id" | "title" | "execution" | "exam">,
     cwd: string,
@@ -145,6 +149,7 @@ export class LocalCodex implements CodexAppServerAdapter {
     signal: AbortSignal,
     update: Update,
     planning: boolean,
+    startupOnly = false,
   ) {
     signal.throwIfAborted();
     const run = task.execution!.runs.at(-1)!;
@@ -189,10 +194,12 @@ export class LocalCodex implements CodexAppServerAdapter {
       "-c",
       "features.code_mode_host=true",
       "-c",
-      "mcp_servers.node_repl.enabled=false",
-      "-c",
       "model_reasoning_effort=" + JSON.stringify(effort),
     ];
+    // The isolated hosted home has no registered node_repl transport. Adding
+    // a bare enabled flag creates an invalid MCP server in that configuration.
+    if (!this.hostedExam)
+      options.push("-c", "mcp_servers.node_repl.enabled=false");
     if (process.platform === "win32")
       options.push(
         "-c",
@@ -202,6 +209,7 @@ export class LocalCodex implements CodexAppServerAdapter {
       );
     const binary = this.hostedExam?.binary ?? executable();
     const node = this.hostedExam ? "/usr/local/bin/node" : process.execPath;
+    this.hostedExam?.onPhase?.("codex-spawn");
     const child = spawn(binary, options, {
       cwd,
       stdio: "pipe",
@@ -256,11 +264,11 @@ export class LocalCodex implements CodexAppServerAdapter {
     child.stderr.resume();
     child.on("exit", (code) =>
       fail(
-        new Error(
+        Object.assign(new Error(
           "Codex App Server exited (code " +
             String(code) +
             "). Check the local Codex installation and configuration.",
-        ),
+        ), { code: "CODEX_PROCESS_EXIT" }),
       ),
     );
     signal.addEventListener("abort", abort, { once: true });
@@ -274,6 +282,7 @@ export class LocalCodex implements CodexAppServerAdapter {
       params: unknown,
       schema: z.ZodType<T>,
     ) => {
+      this.hostedExam?.onPhase?.("codex-" + method.replace("/", "-"));
       if (closed) throw new Error("Codex connection closed.");
       const id = ++next,
         waiter = Promise.withResolvers<unknown>();
@@ -555,6 +564,7 @@ export class LocalCodex implements CodexAppServerAdapter {
         throw new Error(
           "The execution thread has external MCP servers enabled. Disable their registration for this runner before starting a turn.",
         );
+      if (startupOnly) return;
       const turn = await rpc(
         "turn/start",
         {

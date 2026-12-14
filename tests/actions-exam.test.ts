@@ -24,6 +24,19 @@ const scope = examJob.parse({
   paths: [source, testFile], testFile, model: examModel, tokens: 32000,
 });
 
+it("reports an exam failure phase and category without echoing inputs or error payloads", () => {
+  const marker = "untrusted-exam-input-must-stay-private";
+  const result = spawnSync(process.execPath, ["scripts/run-actions-exam.mjs", "generate"], {
+    encoding: "utf8",
+    env: { ...process.env, FACTORY_EXAM: marker, FACTORY_MODEL_KEY: marker },
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr.trim()).toBe(
+    "Hosted exam failed (phase=approved-envelope, category=validation-failed).",
+  );
+  expect(result.stdout + result.stderr).not.toContain(marker);
+});
+
 it("binds the exam approval to the exact model, budget, scope, issue, task, base and deadline", () => {
   const run = randomUUID(), deadline = 10000, base = "b".repeat(40);
   const bound = examApproval(run, base, deadline, scope);
