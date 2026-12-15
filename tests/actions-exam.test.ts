@@ -293,8 +293,8 @@ it("keeps reported usage from a failed response and distinguishes it from unknow
           "terminal-failure":["stream","response-failed",200,"server_error"],
           "provider-http":["provider","upstream-http",403,"model_not_found"],
           "count-http":["token-count","upstream-http",403,undefined],
-          truncated:["stream","missing-terminal-event",200,undefined],
-          malformed:["stream","invalid-frame",200,undefined],
+          truncated:["stream","sse-truncated-frame",200,undefined],
+          malformed:["stream","sse-invalid-json",200,undefined],
           success:["complete","ok",200,undefined],
         }[kind]);
       } finally { shutdown(); }

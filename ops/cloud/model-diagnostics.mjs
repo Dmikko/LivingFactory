@@ -17,7 +17,10 @@ export const relayReport = z.strictObject({
   code: z.enum([
     "invalid-request", "admission-denied", "token-budget-exhausted", "deadline",
     "upstream-http", "upstream-transport", "invalid-count",
-    "invalid-frame", "interrupted-stream", "missing-terminal-event",
+    "interrupted-stream", "missing-terminal-event", "missing-stream-body", "invalid-stream-content-type",
+    "sse-invalid-json", "sse-invalid-utf8", "sse-invalid-event-type", "sse-line-too-large", "sse-event-too-large",
+    "sse-truncated-frame", "sse-invalid-terminal", "sse-duplicate-terminal", "sse-duplicate-error",
+    "sse-conflicting-terminal", "sse-event-after-terminal", "sse-premature-done", "sse-duplicate-done", "sse-event-after-done",
     "response-failed", "response-incomplete", "stream-error", "usage-missing", "usage-overrun", "ok",
   ]),
   httpStatus: z.number().int().min(100).max(599).optional(),

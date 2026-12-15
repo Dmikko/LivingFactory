@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { examWallSeconds } from "../../apps/api/src/actions-exam.ts";
-import { examModelBudget, observeModelUsage, reportedModelUsage } from "./model-budget.mjs";
+import { examModelBudget, observeModelUsage, reportedModelUsage, ResponsesStreamError } from "./model-budget.mjs";
 import { readProviderErrorCode, safeProviderCode } from "./model-diagnostics.mjs";
 
 const provider = "https://api.openai.com/v1/responses";
@@ -139,10 +139,13 @@ export function createModelRelay({ key, tokens, deadline, transport = globalThis
       phase = "stream";
       code = "missing-terminal-event";
       httpStatus = upstream.status;
-      res.writeHead(upstream.status, {
-        "content-type":
-          upstream.headers.get("content-type") ?? "application/json",
-      });
+      const contentType = upstream.headers.get("content-type") ?? "application/json";
+      if (budget && !upstream.body) throw new ResponsesStreamError("missing-stream-body");
+      if (budget && contentType.split(";")[0].trim().toLowerCase() !== "text/event-stream") {
+        void upstream.body?.cancel().catch(() => undefined);
+        throw new ResponsesStreamError("invalid-stream-content-type");
+      }
+      res.writeHead(upstream.status, { "content-type": contentType });
       if (upstream.body) {
         const source = budget ? observeModelUsage(upstream.body, (value) => { usage = value; }, (kind, errorCode) => {
           if (kind === "response.completed") {
@@ -151,7 +154,7 @@ export function createModelRelay({ key, tokens, deadline, transport = globalThis
           } else {
             code = kind === "response.failed" ? "response-failed" :
               kind === "response.incomplete" ? "response-incomplete" : "stream-error";
-            providerCode = safeProviderCode(errorCode);
+            providerCode = safeProviderCode(errorCode) ?? providerCode;
             streamFailed = kind !== "response.incomplete";
           }
         }) : upstream.body;
@@ -162,9 +165,7 @@ export function createModelRelay({ key, tokens, deadline, transport = globalThis
       if (budget && (phase === "stream" || phase === "complete")) {
         phase = "stream";
         streamFailed = true;
-        code = error?.code === "MISSING_TERMINAL_EVENT" ? "missing-terminal-event" :
-          error instanceof SyntaxError || error?.code === "ERR_ENCODING_INVALID_ENCODED_DATA"
-            ? "invalid-frame" : "interrupted-stream";
+        code = error instanceof ResponsesStreamError ? error.code : "interrupted-stream";
       }
       if (expired()) code = "deadline";
       if (!res.headersSent) res.writeHead(expired() ? 408 : 502).end();
