@@ -16,7 +16,9 @@ const token = secret("FACTORY_CORE_TOKEN");
 if (token.length < 32) throw Error("Private service credential required.");
 const ledger = new Ledger(new PostgresStore(secret("FACTORY_DATABASE_URL")));
 const examActions = process.env.FACTORY_EXAM_ACTIONS_ENABLED === "1";
-if (examActions && (!process.env.FACTORY_ACTIONS_TAG || process.env.FACTORY_REFINEMENT_MODE !== "feedback"))
+const refinementMode = process.env.FACTORY_REFINEMENT_MODE;
+const examManual = refinementMode === "manual";
+if (examActions && (!process.env.FACTORY_ACTIONS_TAG || refinementMode !== "feedback"))
   throw Error("Exam Actions requires the configured staging intake and offline adapter.");
 const actions = (exam) => new GitHubActions({
       repo: required("GITHUB_REPOSITORY"),
@@ -34,9 +36,8 @@ const remote = process.env.FACTORY_ACTIONS_TAG
   : undefined;
 const live = new LiveFactory(ledger, required("FACTORY_REPO"), undefined, undefined, false, remote);
 const hub = api(ledger.demo(), 6500, { ledger, live }, token);
-const refinementMode = process.env.FACTORY_REFINEMENT_MODE;
 if (refinementMode) {
-  if (!["fixture", "once", "feedback"].includes(refinementMode))
+  if (!["fixture", "once", "feedback", "manual"].includes(refinementMode))
     throw Error("Invalid staging refinement mode.");
   const automation = secret("FACTORY_EXAM_TOKEN");
   if (sameSecret(token, automation))
@@ -55,6 +56,7 @@ if (refinementMode) {
       pem: secret("GITHUB_PRIVATE_KEY"),
       intakeOnly: true,
       stagingDispatch: examActions,
+      stagingManual: examManual,
     }),
     undefined,
     refinementMode,
@@ -74,7 +76,9 @@ if (refinementMode) {
       hub.log.error({ message: error.message }, "Staging refinement recovery stopped");
     }
   }
-  const internal = stagingRefinement(exam, issue, automation, examActions);
+  const internal = stagingRefinement(
+    exam, issue, automation, examManual ? "manual" : examActions,
+  );
   hub.addHook("preClose", () => internal.close());
   await internal.listen({ host: address, port: 8082 });
 }

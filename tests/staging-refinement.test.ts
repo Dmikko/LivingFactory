@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { Exam, specification } from "../apps/api/src/exam";
+import { Exam, specification, type RefinementMode } from "../apps/api/src/exam";
 import type { Comment, GitHubExam, Issue } from "../apps/api/src/github-exam";
 import { Ledger } from "../apps/api/src/ledger";
 import { LiveFactory } from "../apps/api/src/live";
@@ -77,10 +77,67 @@ function refinementFixture() {
   };
   const ledger = new Ledger(":memory:");
   const live = new LiveFactory(ledger, ".", undefined, undefined, false);
-  const instance = (mode: "fixture" | "once" | "feedback") =>
+  const instance = (mode: RefinementMode) =>
     new Exam(ledger, live, github as unknown as GitHubExam, undefined, mode);
-  return { issue, comments, github, instance };
+  return { issue, comments, github, instance, live };
 }
+
+it("reconciles one manually implemented issue from LF-01 through LF-04 on the canonical base", async () => {
+  const { issue, github, instance, live } = refinementFixture();
+  const base = "milestone/review-integration";
+  const approval = {
+    id: 1, event: "labeled", label: { name: "Approved" },
+    actor: { id: 10, type: "Bot" }, created_at: "2026-02-01",
+  };
+  const pull = {
+    number: 12, state: "open", merged_at: null,
+    head: { ref: "issue-7", repo: { full_name: "owner/factory" } },
+    base: { ref: base, repo: { full_name: "owner/factory" } },
+  };
+  const pages = vi.fn(async () => [{ ...pull, base: { ...pull.base, ref: "milestone/protected-staging" } }]);
+  const git = vi.fn();
+  const labels = github.request;
+  Object.assign(github, {
+    repo: "owner/factory", base, events: async () => [approval], pages, git,
+    request: async (path: string, method = "GET", body?: { labels: string[] }) => {
+      if (path === "/pulls/12" && method === "GET")
+        return { ...pull, state: "closed", merged_at: "2026-02-02" };
+      return labels(path, method, body);
+    },
+  });
+  const listener = stagingRefinement(instance("manual"), 7, bearer, "manual");
+  const post = (operation: string, payload?: object) =>
+    listener.inject({ method: "POST", url: "/v1/issues/7/" + operation, headers, payload });
+  try {
+    expect((await post("claim")).statusCode).toBe(409);
+    issue.labels.push({ name: "Manual" });
+    const { claimId, stamp } = (await post("claim")).json();
+    expect((await post("refined", { claimId, stamp, spec })).json()).toEqual({ state: "Ready for approval" });
+    issue.labels.push({ name: "Approved" });
+    expect((await post("dispatch")).statusCode).toBe(409);
+    approval.actor = issue.user;
+    issue.body = "Changed after refinement.";
+    expect((await post("dispatch")).statusCode).toBe(409);
+    issue.body = "Show queue captions.";
+    expect((await post("dispatch")).json()).toEqual({ manual: true });
+    expect(issue.labels.map(({ name }) => name)).toEqual(["Manual", "Building"]);
+    expect((await post("result")).statusCode).toBe(404);
+    expect((await post("qa")).json()).toEqual({ skip: true });
+    expect(pages).toHaveBeenLastCalledWith("/pulls?state=all&head=owner%3Aissue-7&base=milestone%2Freview-integration");
+    pages.mockResolvedValue([pull]);
+    expect((await post("qa")).json()).toEqual({ pr: 12 });
+    expect(issue.labels.map(({ name }) => name)).toEqual(["Manual", "Your QA"]);
+    pull.state = "closed";
+    issue.state = "closed";
+    expect((await post("qa")).json()).toEqual({ done: true });
+    expect(issue.labels.map(({ name }) => name)).toEqual(["Manual", "Done"]);
+    expect((await post("qa")).json()).toEqual({ skip: true });
+    expect(live.state.tasks).toHaveLength(0);
+    expect(git).not.toHaveBeenCalled();
+  } finally {
+    await listener.close();
+  }
+});
 
 it("validates the fixture without GitHub writes and submits one real specification across repeated polls", async () => {
   const { issue, github, instance } = refinementFixture();

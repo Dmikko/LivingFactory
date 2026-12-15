@@ -39,6 +39,7 @@ export class GitHubExam {
   private repoId: number;
   private readonly intakeOnly: boolean;
   private readonly stagingDispatch: boolean;
+  private readonly stagingManual: boolean;
   constructor(config: {
     repo: string;
     repoId: number;
@@ -50,6 +51,7 @@ export class GitHubExam {
     base: string;
     intakeOnly?: boolean;
     stagingDispatch?: boolean;
+    stagingManual?: boolean;
   }) {
     if (
       !/^[\w.-]+\/[\w.-]+$/.test(config.repo) ||
@@ -71,6 +73,7 @@ export class GitHubExam {
     this.base = config.base;
     this.intakeOnly = config.intakeOnly ?? false;
     this.stagingDispatch = config.stagingDispatch ?? false;
+    this.stagingManual = config.stagingManual ?? false;
   }
   private async token(publication = false) {
     const scoped = this.stagingDispatch && publication;
@@ -102,6 +105,8 @@ export class GitHubExam {
             ? { contents: "write", pull_requests: "write" }
             : this.stagingDispatch
             ? { issues: "write", contents: "read" }
+            : this.stagingManual
+            ? { issues: "write", pull_requests: "read" }
             : this.intakeOnly
             ? { issues: "write" }
             : { contents: "write", issues: "write", pull_requests: "write" },
@@ -136,6 +141,8 @@ export class GitHubExam {
               /^\/pulls\/\d+$/.test(route) &&
               Object.keys(body ?? {}).join(",") === "body";
     if (!allowed) throw Error("Unsupported exam operation.");
+    if (this.stagingManual && route.startsWith("/pulls") && method !== "GET")
+      throw Error("Manual staging only reads pull requests.");
     if (!path.startsWith("/") || path.includes("..") || path.includes("\\"))
       throw Error("Invalid GitHub route.");
     const r = await fetch("https://api.github.com/repos/" + this.repo + path, {

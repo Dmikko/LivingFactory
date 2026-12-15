@@ -20,7 +20,7 @@ export const states = [
   "Done",
 ] as const;
 type State = (typeof states)[number];
-export type RefinementMode = "fixture" | "once" | "feedback";
+export type RefinementMode = "fixture" | "once" | "feedback" | "manual";
 const intakeStates = ["Ideas", "Refining", "Ready for approval"] as const;
 const bounded = z.string().trim().min(1).max(450);
 export const specification = z
@@ -260,6 +260,8 @@ export class Exam {
     if (!Object.hasOwn(labels, phase)) throw new Conflict("Unknown phase.");
     if (issueNumber !== undefined) {
       const i = await this.owned(issueNumber);
+      if (this.refinementMode === "manual" && !i.labels.some((label) => label.name === "Manual"))
+        return [];
       const eligible = labels[phase].some((state) => i.labels.some((label) => label.name === state));
       return eligible && (i.state === "open" || phase === "results" || phase === "qa")
         ? [{ number: i.number }]
@@ -311,6 +313,9 @@ export class Exam {
         a = c.attempts.at(-1),
         has = (s: string) => i.labels.some((l) => l.name === s);
       const issue = { n, i, c, a, has };
+      if (this.refinementMode === "manual" && (!has("Manual") || a || op === "result" ||
+        (op === "qa" && !c.manual)))
+        throw new Conflict("This staging listener is limited to manual delivery.");
       switch (op) {
         case "claim":
         case "refined":
@@ -655,14 +660,10 @@ export class Exam {
     if (has("Done") || has("Your QA"))
       throw new Conflict("Review the active issue state.");
     const edge = approvedByOwner(i, await this.gh.events(n), this.gh.operator),
-      approval = String(edge.id);
-    if (has("Manual")) {
-      c.manual = true;
-      this.save(c);
-      await this.label(i, "Approved", "Building");
-      return { manual: true };
-    }
-    if (this.live.occupied) return { queued: true };
+      approval = String(edge.id),
+      manual = has("Manual");
+    if (manual && a) throw new Conflict("An execution is already recorded for this issue.");
+    if (!manual && this.live.occupied) return { queued: true };
     let attempt = a;
     if (!attempt || attempt.approval !== approval) {
       if (a && ["queued", "running", "verifying"].includes(a.status))
@@ -714,6 +715,12 @@ export class Exam {
         throw new Conflict(
           "Answer the refinement questions and request refinement before approval.",
         );
+      if (manual) {
+        c.manual = true;
+        this.save(c);
+        await this.label(i, "Approved", "Building");
+        return { manual: true };
+      }
       const prior = c.attempts.findLast((prior) => prior.published);
       const branch = prior ? "issue-" + n : this.gh.base;
       await this.gh.git(this.live.repo, [
@@ -921,12 +928,15 @@ export class Exam {
         p.head.ref === branch &&
         p.base.ref === this.gh.base,
     );
-    if (remote && related.length > 1)
+    if ((remote || c.manual) && related.length > 1)
       throw new Conflict("Multiple pull requests match the exam branch.");
     let pr = related[0];
-    if (remote && pr && (pr.state === "closed" || pr.merged_at)) {
+    if ((remote || c.manual) && pr && (pr.state === "closed" || pr.merged_at)) {
       const detail = await this.gh.request<PR>("/pulls/" + pr.number);
-      if (detail.number !== pr.number)
+      if (detail.number !== pr.number ||
+        detail.head.repo?.full_name !== this.gh.repo ||
+        detail.head.ref !== branch || detail.base.ref !== this.gh.base ||
+        detail.base.repo?.full_name !== this.gh.repo)
         throw new Conflict("GitHub returned a different exam pull request.");
       pr = detail;
     }
@@ -967,6 +977,10 @@ export class Exam {
       }
       await this.label(i, has("Your QA") ? "Your QA" : "Building", "Done");
       return { done: true };
+    }
+    if (c.manual && pr?.state === "closed") {
+      await this.label(i, has("Your QA") ? "Your QA" : "Building", "Stuck");
+      return { closed: true };
     }
     if (c.manual && pr && has("Building")) {
       await this.label(i, "Building", "Your QA");
