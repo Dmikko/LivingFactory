@@ -47,6 +47,31 @@ test("derives positions, statuses, and estimated waits from the current queue", 
   ]);
 });
 
+test("rejects a sixth task without changing the queue and accepts it after finishing", () => {
+  const queue = createQueue();
+  const titles = ["Review", "Build", "Review", "Test", "Ship"];
+  for (const title of titles) {
+    assert.equal(queue.add(title), true);
+  }
+  assert.deepEqual(queue.tasks, titles);
+
+  const fullEntries = queue.entries;
+  assert.equal(queue.add("Pack"), false);
+  assert.deepEqual(queue.tasks, titles);
+  assert.deepEqual(queue.entries, fullEntries);
+
+  assert.equal(queue.finishNext(), "Review");
+  assert.equal(queue.add("Pack"), true);
+  assert.deepEqual(queue.tasks, ["Build", "Review", "Test", "Ship", "Pack"]);
+  assert.deepEqual(queue.entries[0], {
+    title: "Build",
+    position: 1,
+    status: "Next",
+    estimatedWaitMinutes: 0,
+  });
+  assert.equal(queue.entries.at(-1).estimatedWaitMinutes, 20);
+});
+
 test("finishing an empty queue leaves it empty", () => {
   const queue = createQueue();
 
