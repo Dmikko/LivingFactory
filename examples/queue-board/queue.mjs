@@ -11,6 +11,13 @@ export function createQueue() {
     get tasks() {
       return [...tasks];
     },
+    get entries() {
+      return tasks.map((title, index) => ({
+        title,
+        position: index + 1,
+        status: index === 0 ? "Next" : "Waiting",
+      }));
+    },
     add(title) {
       const trimmed = title.trim();
       if (!trimmed) return false;
