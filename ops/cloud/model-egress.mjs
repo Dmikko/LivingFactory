@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { examWallSeconds } from "../../apps/api/src/actions-exam.ts";
-import { examModelBudget, observeModelUsage } from "./model-budget.mjs";
+import { examModelBudget, observeModelUsage, reportedModelUsage } from "./model-budget.mjs";
+import { readProviderErrorCode, safeProviderCode } from "./model-diagnostics.mjs";
 
 const provider = "https://api.openai.com/v1/responses";
 const countFields = ["model", "input", "instructions", "tools", "tool_choice",
@@ -22,10 +23,14 @@ export function createModelRelay({ key, tokens, deadline, transport = globalThis
   const budget = tokens === undefined ? undefined : examModelBudget(tokens);
   const expiry = new globalThis.AbortController();
   const expired = () => expiry.signal.aborted || (budget && Date.now() >= deadline);
+  let observedRequests = 0, rejectedReports = 0;
+  let aggregate = { requests: 0, blocked: false };
   const server = http.createServer(async (req, res) => {
-    let admitted = false, countFailed = false, usage;
+    let admitted = false, countFailed = false, streamFailed = false, usage;
+    let phase = "request", code = "invalid-request", httpStatus, providerCode;
     try {
       if (expired()) {
+        code = "deadline";
         res.writeHead(408).end();
         return;
       }
@@ -71,27 +76,36 @@ export function createModelRelay({ key, tokens, deadline, transport = globalThis
         signal,
       });
       if (budget) {
+        phase = "budget";
         if (expired()) {
+          code = "deadline";
           res.writeHead(408).end();
           return;
         }
         if (body.access_programs || (body.reasoning?.mode && body.reasoning.mode !== "standard") ||
           !budget.admit(body)) {
+          code = "admission-denied";
           res.writeHead(429).end();
           return;
         }
         admitted = true;
         countFailed = true;
+        phase = "token-count";
+        code = "upstream-transport";
         const request = Object.fromEntries(countFields.filter((field) => Object.hasOwn(body, field))
           .map((field) => [field, body[field]]));
         const counting = await send(provider + "/input_tokens", request);
         if (!counting.ok) {
-          await counting.body?.cancel();
+          code = "upstream-http";
+          httpStatus = counting.status;
+          providerCode = await readProviderErrorCode(counting);
           throw Error("Exam token count unavailable.");
         }
+        code = "invalid-count";
         const count = await counting.json();
         if (count.object !== "response.input_tokens") throw Error("Invalid exam token count response.");
         if (expired()) {
+          code = "deadline";
           res.writeHead(408).end();
           return;
         }
@@ -99,36 +113,72 @@ export function createModelRelay({ key, tokens, deadline, transport = globalThis
         const max = budget.reserve(count.input_tokens);
         countFailed = false;
         if (max === undefined) {
+          phase = "budget";
+          code = "token-budget-exhausted";
           res.writeHead(429).end();
           return;
         }
         body.max_output_tokens = max;
       }
       if (expired()) {
+        code = "deadline";
         res.writeHead(408).end();
         return;
       }
       signal.throwIfAborted();
+      phase = "provider";
+      code = "upstream-transport";
       const upstream = await send(provider, body);
       if (budget && !upstream.ok) {
-        await upstream.body?.cancel();
+        code = "upstream-http";
+        httpStatus = upstream.status;
+        providerCode = await readProviderErrorCode(upstream);
         res.writeHead(upstream.status).end();
         return;
       }
+      phase = "stream";
+      code = "missing-terminal-event";
+      httpStatus = upstream.status;
       res.writeHead(upstream.status, {
         "content-type":
           upstream.headers.get("content-type") ?? "application/json",
       });
       if (upstream.body) {
-        const source = budget ? observeModelUsage(upstream.body, (value) => { usage = value; }) : upstream.body;
+        const source = budget ? observeModelUsage(upstream.body, (value) => { usage = value; }, (kind, errorCode) => {
+          if (kind === "response.completed") {
+            phase = "complete";
+            code = "ok";
+          } else {
+            code = kind === "response.failed" ? "response-failed" :
+              kind === "response.incomplete" ? "response-incomplete" : "stream-error";
+            providerCode = safeProviderCode(errorCode);
+            streamFailed = kind !== "response.incomplete";
+          }
+        }) : upstream.body;
         await pipeline(Readable.from(source), res);
       }
       else res.end();
-    } catch {
-      if (!res.headersSent) res.writeHead(expired() ? 408 : 502);
-      res.end();
+    } catch (error) {
+      if (budget && (phase === "stream" || phase === "complete")) {
+        phase = "stream";
+        streamFailed = true;
+        code = error?.code === "MISSING_TERMINAL_EVENT" ? "missing-terminal-event" :
+          error instanceof SyntaxError || error?.code === "ERR_ENCODING_INVALID_ENCODED_DATA"
+            ? "invalid-frame" : "interrupted-stream";
+      }
+      if (expired()) code = "deadline";
+      if (!res.headersSent) res.writeHead(expired() ? 408 : 502).end();
+      else if (budget) res.destroy();
+      else res.end();
     } finally {
-      if (admitted) report(JSON.stringify(budget.finish(usage, countFailed)));
+      if (admitted) {
+        if (reportedModelUsage(usage)) observedRequests++;
+        const { input, output, requests, blocked } = budget.finish(usage, countFailed || streamFailed);
+        aggregate = { requests, blocked, ...(observedRequests ? { input, output } : {}) };
+        if (code === "ok" && blocked) code = reportedModelUsage(usage) ? "usage-overrun" : "usage-missing";
+      }
+      if (budget && (admitted || (req.method === "POST" && rejectedReports++ < 16)))
+        report(JSON.stringify({ source: "exam-model-relay", phase, code, httpStatus, providerCode, ...aggregate, observedRequests }));
     }
   });
   let timer;

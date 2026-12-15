@@ -36,11 +36,10 @@ export function examModelBudget(limit) {
       requests++;
       return reservedOutput;
     },
-    finish(usage, countFailed = false) {
-      blocked ||= countFailed;
+    finish(usage, failed = false) {
+      blocked ||= failed;
       if (reservation) {
-        if (!Number.isSafeInteger(usage?.input_tokens) || usage.input_tokens < 0 ||
-            !Number.isSafeInteger(usage?.output_tokens) || usage.output_tokens < 0) {
+        if (!reportedModelUsage(usage)) {
           blocked = true;
         } else {
           input += usage.input_tokens;
@@ -56,21 +55,46 @@ export function examModelBudget(limit) {
   };
 }
 
-export async function* observeModelUsage(body, observed) {
-  const decoder = new TextDecoder();
+export function reportedModelUsage(usage) {
+  return Number.isSafeInteger(usage?.input_tokens) && usage.input_tokens >= 0 &&
+    Number.isSafeInteger(usage?.output_tokens) && usage.output_tokens >= 0 &&
+    Number.isSafeInteger(usage.input_tokens + usage.output_tokens);
+}
+
+export async function* observeModelUsage(body, observed, onTerminal = () => {}) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   let pending = "";
+  let data = "";
+  let terminal = false;
+  function parseLine(raw) {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    if (line.startsWith("data:")) {
+      data += (data ? "\n" : "") + line.slice(5).replace(/^ /, "");
+      if (data.length > 1048576) throw new SyntaxError("Oversized model response frame.");
+    } else if (line === "" && data) {
+      const payload = data;
+      data = "";
+      if (payload === "[DONE]") return;
+      const event = JSON.parse(payload);
+      if (typeof event?.type !== "string") throw new SyntaxError("Invalid model response frame.");
+      if (["response.completed", "response.incomplete", "response.failed", "error"].includes(event.type)) {
+        if (terminal) throw new SyntaxError("Duplicate terminal model response frame.");
+        terminal = true;
+        observed(event.response?.usage);
+        onTerminal(event.type, event.response?.error?.code ?? event.code);
+      }
+    }
+  }
   for await (const chunk of body) {
     pending += decoder.decode(chunk, { stream: true });
     const lines = pending.split("\n");
     pending = lines.pop();
-    if (pending.length > 1048576) throw Error("Oversized model response frame.");
-    for (const line of lines) {
-      if (!line.startsWith("data: ") || !line.includes('"response.')) continue;
-      if (line.length > 1048576) throw Error("Oversized model response frame.");
-      const event = JSON.parse(line.slice(6));
-      if (event.type === "response.completed" || event.type === "response.incomplete")
-        observed(event.response?.usage);
-    }
+    if (pending.length > 1048576 || lines.some(line => line.length > 1048576))
+      throw new SyntaxError("Oversized model response frame.");
+    for (const line of lines) parseLine(line);
     yield chunk;
   }
+  decoder.decode();
+  if (!terminal || data || pending)
+    throw Object.assign(new Error("Model stream ended before a complete terminal frame."), { code: "MISSING_TERMINAL_EVENT" });
 }

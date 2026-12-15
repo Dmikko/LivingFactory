@@ -51,6 +51,13 @@ const envelope = z.object({
   result: z.unknown().optional(),
   error: z.unknown().optional(),
 });
+const diagnosticRpcCodes = new Set([-32700, -32600, -32601, -32602, -32603, -32000, -32001, -32002]);
+const diagnosticTurnCodes = new Set([
+  "contextWindowExceeded", "sessionBudgetExceeded", "usageLimitExceeded", "rateLimitExceeded",
+  "serverOverloaded", "modelNotFound", "internalServerError", "unauthorized", "badRequest",
+  "sandboxError", "httpConnectionFailed", "responseStreamConnectionFailed",
+  "responseStreamDisconnected", "responseTooManyFailedAttempts", "inferenceHookDenied", "other",
+]);
 const tool = z.object({
   type: z.string(),
   id: identifier.optional(),
@@ -288,7 +295,10 @@ export class LocalCodex implements CodexAppServerAdapter {
         waiter = Promise.withResolvers<unknown>();
       pending.set(id, { ...waiter, method });
       write({ id, method, params });
-      return schema.parse(await waiter.promise);
+      const response = schema.safeParse(await waiter.promise);
+      if (!response.success)
+        throw Object.assign(new Error("Unexpected Codex RPC response."), { code: "CODEX_PROTOCOL_ERROR" });
+      return response.data;
     };
     lines.on("line", (line) => {
       if (closed) return;
@@ -308,20 +318,16 @@ export class LocalCodex implements CodexAppServerAdapter {
           const call = pending.get(Number(msg.id));
           if (!call) return;
           pending.delete(Number(msg.id));
-          if (msg.error)
+          if (msg.error) {
+            const rpcCode = z.object({ code: z.number() }).safeParse(msg.error).data?.code;
             call.reject(
-              new Error(
-                "Codex rejected " +
-                  call.method +
-                  " (" +
-                  String(
-                    z.object({ code: z.number() }).safeParse(msg.error).data
-                      ?.code ?? "RPC error",
-                  ) +
-                  ").",
-              ),
+              Object.assign(new Error("Codex rejected " + call.method + "."), {
+                code: "CODEX_RPC_ERROR",
+                diagnosticCode: typeof rpcCode === "number" && diagnosticRpcCodes.has(rpcCode)
+                  ? rpcCode : undefined,
+              }),
             );
-          else call.resolve(msg.result);
+          } else call.resolve(msg.result);
           return;
         }
         const p = msg.params;
@@ -338,22 +344,19 @@ export class LocalCodex implements CodexAppServerAdapter {
           if (turnId && turn.id !== turnId) return;
           if (turn.status === "completed") finished.resolve();
           else {
-            const code = turn.error?.codexErrorInfo;
+            const info = turn.error?.codexErrorInfo;
+            const detail = object.safeParse(info).data;
             const kind =
-              typeof code === "string"
-                ? code
-                : code && typeof code === "object"
-                  ? Object.keys(code)[0]
-                  : "";
+              typeof info === "string" ? info : Object.keys(detail ?? {})[0] ?? "";
+            const allowed = diagnosticTurnCodes.has(kind);
+            const status = z.object({ httpStatusCode: z.number().int().min(100).max(599) })
+              .safeParse(allowed ? detail?.[kind] : undefined).data?.httpStatusCode;
             finished.reject(
-              new Error(
-                "Codex turn " +
-                  turn.status +
-                  (typeof kind === "string" && /^[a-zA-Z]{1,48}$/.test(kind)
-                    ? " (" + kind + ")"
-                    : "") +
-                  ".",
-              ),
+              Object.assign(new Error("Codex turn failed" + (allowed ? " (" + kind + ")." : ".")), {
+                code: "CODEX_TURN_FAILED",
+                diagnosticCode: allowed ? kind : undefined,
+                httpStatus: status,
+              }),
             );
           }
         } else if (
@@ -417,9 +420,9 @@ export class LocalCodex implements CodexAppServerAdapter {
         }
       } catch {
         fail(
-          new Error(
+          Object.assign(new Error(
             "Unexpected Codex protocol response. Check the installed App Server version.",
-          ),
+          ), { code: "CODEX_PROTOCOL_ERROR" }),
         );
         child.kill();
       }
@@ -625,10 +628,12 @@ export class LocalCodex implements CodexAppServerAdapter {
       turnId = turn.turn.id;
       update({ turnId, status: "running" });
       activity("Codex turn started");
+      this.hostedExam?.onPhase?.("codex-turn-completed");
       await finished.promise;
       signal.throwIfAborted();
       if (planning) return planText;
       if (task.exam) {
+        this.hostedExam?.onPhase?.("codex-exam-outcome");
         const outcome = z
           .object({
             kind: z.enum(["done", "question", "stuck"]),

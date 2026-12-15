@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { LocalCodex } from "../apps/api/src/codex.ts";
+import { relayReports } from "../ops/cloud/model-diagnostics.mjs";
 import { examApproval, examFiles, examJob, examReceipt, examUsage, examWallSeconds } from "../apps/api/src/actions-exam.ts";
 
 const isolation = [
@@ -25,6 +26,9 @@ const sha = (path) => createHash("sha256").update(readFileSync(path)).digest("he
 
 function examFailureCategory(error) {
   if (error?.code === "CODEX_PROCESS_EXIT") return "codex-process-exited";
+  if (error?.code === "CODEX_PROTOCOL_ERROR") return "codex-protocol-error";
+  if (error?.code === "CODEX_RPC_ERROR") return "codex-rpc-error";
+  if (error?.code === "CODEX_TURN_FAILED") return "codex-turn-failed";
   if (error?.code === "ETIMEDOUT" || error?.name === "TimeoutError") return "timeout";
   if (error?.code === "ENOENT") return "missing-resource";
   if (error?.code === "EACCES" || error?.code === "EPERM") return "permission-denied";
@@ -78,7 +82,20 @@ async function generate(job, envelope, state, providerKey, setPhase, startupOnly
   const relay = "lf-exam-relay-" + suffix;
   const agent = "lf-exam-agent-" + suffix;
   const user = process.getuid() + ":" + process.getgid();
-  let added = false, cleaned = false;
+  let added = false, cleaned = false, relayStarted = false;
+  const collectRelay = () => {
+    if (!relayStarted) return [];
+    try {
+      return relayReports(execFileSync("docker", ["logs", relay], {
+        encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 1200, maxBuffer: 64 * 1024,
+      }));
+    } catch { return []; }
+  };
+  const reportFailure = () => {
+    for (const { source, phase, code, httpStatus, providerCode } of collectRelay()) {
+      if (code !== "ok") console.error(JSON.stringify({ source, phase, code, httpStatus, providerCode }));
+    }
+  };
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
@@ -91,7 +108,10 @@ async function generate(job, envelope, state, providerKey, setPhase, startupOnly
     try { if (added) git(".", "worktree", "remove", "--force", tree); }
     finally { rmSync(root, { recursive: true, force: true }); }
   };
-  const removeTerminationHandlers = onExamTermination(cleanup);
+  const removeTerminationHandlers = onExamTermination(() => {
+    reportFailure();
+    cleanup();
+  });
   try {
     setPhase("worktree");
     assert.equal(git(".", "rev-parse", "HEAD"), envelope.base);
@@ -109,6 +129,7 @@ async function generate(job, envelope, state, providerKey, setPhase, startupOnly
       "-e", "FACTORY_EXAM_TOKENS=" + job.tokens,
       "-e", "FACTORY_EXAM_DEADLINE=" + envelope.deadline, "--entrypoint", "node",
       image, "/opt/factory/ops/cloud/model-egress.mjs");
+    relayStarted = true;
     setPhase("relay-attach");
     docker("network", "connect", "--alias", "model-egress", network, relay);
     setPhase("agent-start");
@@ -159,17 +180,22 @@ async function generate(job, envelope, state, providerKey, setPhase, startupOnly
     });
     setPhase("relay-usage");
     docker("rm", "-f", agent);
-    const summary = JSON.parse(docker("logs", relay).split("\n").at(-1));
-    assert.equal(summary.blocked, false);
+    const summary = collectRelay().at(-1);
+    assert.ok(summary && !summary.blocked && (summary.code === "ok" || summary.code === "response-incomplete"),
+      "Hosted provider usage was unavailable or invalid.");
     const usage = examUsage.parse({ input: summary.input, output: summary.output, requests: summary.requests });
     assert.ok(usage.input + usage.output <= job.tokens, "Hosted token budget exceeded.");
     docker("rm", "-f", relay);
+    relayStarted = false;
     setPhase("candidate-seal");
     const revision = await sealExamCandidate(tree, envelope.base, job.paths);
     git(tree, "bundle", "create", join(state, "source.bundle"), "HEAD");
     chmodSync(join(state, "source.bundle"), 0o644);
     git(tree, "bundle", "create", join(state, "revision.bundle"), envelope.base + "..HEAD");
     writeFileSync(join(state, "candidate.json"), JSON.stringify({ ...envelope, revision, usage }), { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    reportFailure();
+    throw error;
   } finally {
     try { cleanup(); }
     finally { removeTerminationHandlers(); }
@@ -235,7 +261,13 @@ if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
   let phase = "approved-envelope";
   try { await main(value => { phase = value; }); }
   catch (error) {
-    console.error(`Hosted exam failed (phase=${phase}, category=${examFailureCategory(error)}).`);
+    const category = examFailureCategory(error);
+    const codexDiagnostic = category === "codex-rpc-error" || category === "codex-turn-failed";
+    const code = codexDiagnostic ? error.diagnosticCode : undefined;
+    const status = codexDiagnostic ? error.httpStatus : undefined;
+    console.error(`Hosted exam failed (phase=${phase}, category=${category}` +
+      (code !== undefined ? `, code=${code}` : "") +
+      (status !== undefined ? `, httpStatus=${status}` : "") + ").");
     process.exitCode = 1;
   }
 }

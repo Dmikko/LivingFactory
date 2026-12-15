@@ -37,6 +37,79 @@ it("reports an exam failure phase and category without echoing inputs or error p
   expect(result.stdout + result.stderr).not.toContain(marker);
 });
 
+it.each(["rpc", "unknown-rpc", "protocol", "turn", "unknown-turn", "success"])(
+  "classifies the hosted App Server fixture outcome %s without leaking payloads",
+  (mode) => {
+    const root = mkdtempSync(join(tmpdir(), "factory-codex-rpc-"));
+    try {
+      writeFileSync(join(root, "app-server"), `
+        const send = value => console.log(JSON.stringify(value));
+        const mode = ${JSON.stringify(mode)};
+        const privateData = "mock-private-rpc-payload";
+        require("node:readline").createInterface({input:process.stdin}).on("line", line=>{
+          const {id,method,params}=JSON.parse(line);
+          if (!id) return;
+          const respond = result => send({id,result});
+          if (method === "initialize") respond({});
+          if (method === "account/read") respond({account:null,requiresOpenaiAuth:false});
+          if (method === "config/read") respond({config:{}});
+          if (method === "command/exec") respond({exitCode:0,stdout:"# tests 1\\n# pass 1\\n"});
+          if (method === "thread/start") respond({
+            thread:{id:"thread"},model:"gpt-6.2-sol",cwd:params.cwd,approvalPolicy:"never",
+            sandbox:{type:"workspaceWrite",networkAccess:false,writableRoots:[params.cwd]},
+          });
+          if (method === "mcpServerStatus/list") respond({nextCursor:null,data:[]});
+          if (method !== "turn/start") return;
+          if (mode === "protocol") return console.log(privateData);
+          if (mode === "rpc" || mode === "unknown-rpc")
+            return send({id,error:{code:mode==="rpc"?-32602:-10042,message:privateData,data:privateData}});
+          respond({turn:{id:"turn"}});
+          if (mode === "success") send({method:"item/completed",params:{
+            threadId:"thread",turnId:"turn",item:{type:"agentMessage",text:JSON.stringify({kind:"done",message:"fixture succeeded"})},
+          }});
+          const codexErrorInfo = mode === "turn"
+            ? {responseStreamConnectionFailed:{httpStatusCode:503,message:privateData}}
+            : {[privateData]:{httpStatusCode:503}};
+          send({method:"turn/completed",params:{threadId:"thread",turn:{
+            id:"turn",status:mode==="success"?"completed":"failed",error:{codexErrorInfo,message:privateData},
+          }}});
+        });
+      `);
+      const output = execFileSync(process.execPath, ["--input-type=module", "-e", `
+        import assert from "node:assert/strict";
+        import { LocalCodex } from "./apps/api/src/codex.ts";
+        const mode = ${JSON.stringify(mode)};
+        const phases = [], updates = [];
+        const codex=new LocalCodex({model:"gpt-6.2-sol",binary:process.execPath,onPhase: phase => phases.push(phase)});
+        const task={id:"test",title:"test",exam:{number:13},
+          execution:{instructions:"fixture",runs:[{id:"test"}],testFile:"fixture.test.mjs"}};
+        const run=codex.run(task,${JSON.stringify(root)},{emit(){}},AbortSignal.timeout(3000),update=>updates.push(update));
+        if (mode === "success") {
+          await run;
+          assert.ok(phases.includes("codex-turn-completed"));
+          assert.ok(updates.some(update=>update.examResult?.kind==="done"));
+          assert.ok(updates.some(update=>update.verification?.passed===1));
+        } else {
+          await assert.rejects(run, error=>{
+            const expected = {
+              rpc:["CODEX_RPC_ERROR","codex-turn-start",-32602],
+              "unknown-rpc":["CODEX_RPC_ERROR","codex-turn-start",undefined],
+              protocol:["CODEX_PROTOCOL_ERROR","codex-turn-start",undefined],
+              turn:["CODEX_TURN_FAILED","codex-turn-completed","responseStreamConnectionFailed"],
+              "unknown-turn":["CODEX_TURN_FAILED","codex-turn-completed",undefined],
+            }[mode];
+            assert.deepEqual([error.code,phases.at(-1),error.diagnosticCode],expected);
+            assert.equal(error.httpStatus,mode==="turn"?503:undefined);
+            assert.doesNotMatch(error.message,/mock-private-rpc-payload/);
+            return true;
+          });
+        }
+      `], { windowsHide: true, timeout: 5000 });
+      expect(output.toString()).not.toContain("mock-private-rpc-payload");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  },
+);
+
 it("binds the exam approval to the exact model, budget, scope, issue, task, base and deadline", () => {
   const run = randomUUID(), deadline = 10000, base = "b".repeat(40);
   const bound = examApproval(run, base, deadline, scope);
@@ -173,6 +246,60 @@ it("fails closed on unavailable counts and rejects oversized input before contac
       assert.equal((await send()).status,429);
       assert.equal(calls.length,2);
     } finally { shutdown(); }
+  `], { windowsHide: true, timeout: 5000 });
+});
+
+it("keeps reported usage from a failed response and distinguishes it from unknown usage", () => {
+  execFileSync(process.execPath, ["--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { once } from "node:events";
+    import { createModelRelay } from "./ops/cloud/model-egress.mjs";
+    import { relayReports } from "./ops/cloud/model-diagnostics.mjs";
+    for (const kind of ["terminal-failure", "provider-http", "count-http", "truncated", "malformed", "success"]) {
+      const reports = [];
+      const fixture={input_tokens:120,output_tokens:7};
+      const {server,shutdown}=createModelRelay({
+        key:"dummy-private-key",tokens:32000,deadline:Date.now()+10000,
+        report:line=>reports.push(line),
+        transport:async url=>{
+          const failure=()=>Response.json({error:{code:kind==="provider-http"?"model_not_found":"unknown-private-code",message:"private body"}},{status:403});
+          if(url.endsWith("/input_tokens")) return kind==="count-http" ? failure() :
+            Response.json({object:"response.input_tokens",input_tokens:200});
+          if(kind==="provider-http") return failure();
+          const event = kind==="success"
+            ? {type:"response.completed",response:{usage:fixture}}
+            : {type:"response.failed",response:{usage:fixture,error:{code:"server_error",message:"private body"}}};
+          const frame=kind==="truncated" ? 'data: {' : kind==="malformed" ? 'data: {\\n\\n' :
+            'data: '+JSON.stringify(event)+'\\n\\n';
+          return new Response(frame,{headers:{"content-type":"text/event-stream"}});
+        },
+      });
+      server.listen(0,"127.0.0.1");
+      await once(server,"listening");
+      try {
+        const url="http://127.0.0.1:"+server.address().port+"/v1/responses";
+        await fetch(url,{method:"POST",body:JSON.stringify({input:[],model:"gpt-6.2-sol",stream:true})})
+          .then(r=>r.text()).catch(()=>null);
+        const raw=reports.join("\\n");
+        assert.doesNotMatch(raw,/private body|dummy-private-key|unknown-private-code/);
+        const [record]=relayReports(raw);
+        assert.ok(record);
+        const hasUsage=kind==="terminal-failure" || kind==="success";
+        assert.equal(record.observedRequests,hasUsage ? 1:0);
+        assert.equal(record.input,hasUsage ? 120:undefined);
+        assert.equal(record.output,hasUsage ? 7:undefined);
+        assert.equal(record.blocked,kind!=="success");
+        assert.deepEqual([record.phase,record.code,record.httpStatus,record.providerCode],{
+          "terminal-failure":["stream","response-failed",200,"server_error"],
+          "provider-http":["provider","upstream-http",403,"model_not_found"],
+          "count-http":["token-count","upstream-http",403,undefined],
+          truncated:["stream","missing-terminal-event",200,undefined],
+          malformed:["stream","invalid-frame",200,undefined],
+          success:["complete","ok",200,undefined],
+        }[kind]);
+      } finally { shutdown(); }
+    }
+    assert.deepEqual(relayReports('{"source":"exam-model-relay","code":"leak","body":"private"}'),[]);
   `], { windowsHide: true, timeout: 5000 });
 });
 
