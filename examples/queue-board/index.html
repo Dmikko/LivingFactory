@@ -14,6 +14,7 @@
       <button type="submit">Add task</button>
     </form>
     <p><output aria-live="polite">Queue empty</output></p>
+    <p>Estimates assume a fixed 5 minutes per preceding task. Actual wait times may vary.</p>
     <ol aria-label="Waiting tasks"></ol>
     <button id="finish" type="button" disabled>Finish next task</button>
   </main>
@@ -31,10 +32,10 @@
     function renderQueue() {
       const entries = queue.entries;
       const items = document.createDocumentFragment();
-      for (const { title, position, status } of entries) {
+      for (const { title, position, status, estimatedWaitMinutes } of entries) {
         const item = document.createElement("li");
         item.value = position;
-        item.textContent = `${title} — ${status}`;
+        item.textContent = `${title} — ${status} — Est. wait: ${estimatedWaitMinutes} min`;
         items.append(item);
       }
       list.replaceChildren(items);
