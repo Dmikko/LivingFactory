@@ -1,0 +1,78 @@
+import { expect, test } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+
+const example = new URL("../../examples/queue-board/", import.meta.url);
+
+test.beforeEach(async ({ page }) => {
+  await page.route("**/queue-board/", (route) =>
+    route.fulfill({
+      path: fileURLToPath(new URL("index.html", example)),
+      contentType: "text/html",
+    }),
+  );
+  await page.route("**/queue-board/queue.mjs", (route) =>
+    route.fulfill({
+      path: fileURLToPath(new URL("queue.mjs", example)),
+      contentType: "text/javascript",
+    }),
+  );
+  await page.goto("/queue-board/");
+});
+
+test("adds named tasks and finishes them in FIFO order", async ({ page }, testInfo) => {
+  const title = page.getByRole("textbox", { name: "Task title" });
+  const add = page.getByRole("button", { name: "Add task" });
+  const finish = page.getByRole("button", { name: "Finish next task" });
+  const items = page.getByRole("list", { name: "Waiting tasks" }).getByRole("listitem");
+  const count = page.getByRole("status");
+
+  await expect(count).toHaveText("Queue empty");
+  await expect(finish).toBeDisabled();
+
+  await title.fill("   ");
+  await add.click();
+  await expect(items).toHaveCount(0);
+  await expect(count).toHaveText("Queue empty");
+  await expect(finish).toBeDisabled();
+
+  await title.fill("  Review  ");
+  await title.press("Enter");
+  await expect(items).toHaveText(["Review"]);
+  await expect(count).toHaveText("1 task waiting");
+  await expect(finish).toBeEnabled();
+
+  await title.fill("Build");
+  await add.click();
+  await title.fill("Review");
+  await add.click();
+  await expect(items).toHaveText(["Review", "Build", "Review"]);
+  await expect(count).toHaveText("3 tasks waiting");
+  await page.screenshot({ path: testInfo.outputPath("queue-desktop.png") });
+
+  await finish.click();
+  await expect(items).toHaveText(["Build", "Review"]);
+  await expect(count).toHaveText("2 tasks waiting");
+  await finish.click();
+  await expect(items).toHaveText(["Review"]);
+  await finish.click();
+  await expect(items).toHaveCount(0);
+  await expect(count).toHaveText("Queue empty");
+  await expect(finish).toBeDisabled();
+});
+
+test("renders task titles as literal text on a narrow screen", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const title = page.getByRole("textbox", { name: "Task title" });
+  const markup = "<strong>Review</strong>";
+  await title.fill(markup);
+  await title.press("Enter");
+
+  const item = page.getByRole("listitem");
+  await expect(item).toHaveText(markup);
+  await expect(item.locator("strong")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("queue-mobile.png") });
+
+  await page.reload();
+  await expect(page.getByRole("listitem")).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveText("Queue empty");
+});

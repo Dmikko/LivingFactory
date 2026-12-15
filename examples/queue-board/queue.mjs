@@ -4,3 +4,21 @@ export function queueText(count) {
   if (count === 0) return "Queue empty";
   return count === 1 ? "1 task waiting" : count + " tasks waiting";
 }
+
+export function createQueue() {
+  const tasks = [];
+  return {
+    get tasks() {
+      return [...tasks];
+    },
+    add(title) {
+      const trimmed = title.trim();
+      if (!trimmed) return false;
+      tasks.push(trimmed);
+      return true;
+    },
+    finishNext() {
+      return tasks.shift();
+    },
+  };
+}
