@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createQueue } from "./queue.mjs";
+
+test("adds trimmed titles and rejects empty or whitespace-only titles", () => {
+  const queue = createQueue();
+
+  assert.equal(queue.add("  Review changes  "), true);
+  assert.equal(queue.add(""), false);
+  assert.equal(queue.add(" \t\n "), false);
+  assert.deepEqual(queue.tasks, ["Review changes"]);
+});
+
+test("finishes tasks in insertion order and keeps duplicate titles as separate entries", () => {
+  const queue = createQueue();
+  queue.add("Review");
+  queue.add("Build");
+  queue.add("Review");
+
+  assert.deepEqual(queue.tasks, ["Review", "Build", "Review"]);
+  assert.equal(queue.finishNext(), "Review");
+  assert.deepEqual(queue.tasks, ["Build", "Review"]);
+  assert.equal(queue.finishNext(), "Build");
+  assert.equal(queue.finishNext(), "Review");
+  assert.deepEqual(queue.tasks, []);
+});
+
+test("finishing an empty queue leaves it empty", () => {
+  const queue = createQueue();
+
+  assert.equal(queue.finishNext(), undefined);
+  assert.deepEqual(queue.tasks, []);
+});

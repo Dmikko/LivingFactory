@@ -1,11 +1,58 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Queue board</title>
-<main><h1>Queue board</h1><p><output aria-live="polite">Queue empty</output></p><button id="add">Add task</button> <button id="finish" disabled>Finish next task</button></main>
-<script type="module">
-import {queueText} from "./queue.mjs";
-let count = 0;
-const output = document.querySelector("output"), finish = document.querySelector("#finish");
-function update(delta) { count += delta; output.textContent = queueText(count); finish.disabled = count === 0; }
-document.querySelector("#add").onclick = () => update(1);
-finish.onclick = () => update(-1);
-</script></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Queue board</title>
+</head>
+<body>
+  <main>
+    <h1>Queue board</h1>
+    <form>
+      <label for="title">Task title</label>
+      <input id="title" name="title" required>
+      <button type="submit">Add task</button>
+    </form>
+    <p><output aria-live="polite">Queue empty</output></p>
+    <ol aria-label="Waiting tasks"></ol>
+    <button id="finish" type="button" disabled>Finish next task</button>
+  </main>
+
+  <script type="module">
+    import { createQueue, queueText } from "./queue.mjs";
+
+    const queue = createQueue();
+    const form = document.querySelector("form");
+    const title = document.querySelector("#title");
+    const output = document.querySelector("output");
+    const list = document.querySelector("ol");
+    const finish = document.querySelector("#finish");
+
+    function renderQueue() {
+      const tasks = queue.tasks;
+      const items = document.createDocumentFragment();
+      for (const task of tasks) {
+        const item = document.createElement("li");
+        item.textContent = task;
+        items.append(item);
+      }
+      list.replaceChildren(items);
+      output.textContent = queueText(tasks.length);
+      finish.disabled = tasks.length === 0;
+    }
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!queue.add(title.value)) return;
+      form.reset();
+      title.focus();
+      renderQueue();
+    });
+
+    finish.addEventListener("click", () => {
+      queue.finishNext();
+      renderQueue();
+    });
+  </script>
+</body>
+</html>
