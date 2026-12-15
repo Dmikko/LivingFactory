@@ -1,3 +1,5 @@
+export const QUEUE_CAPACITY = 5;
+
 export function queueText(count) {
   if (!Number.isSafeInteger(count) || count < 0)
     throw new RangeError("Expected a nonnegative queue count.");
@@ -21,7 +23,7 @@ export function createQueue() {
     },
     add(title) {
       const trimmed = title.trim();
-      if (!trimmed) return false;
+      if (!trimmed || tasks.length >= QUEUE_CAPACITY) return false;
       tasks.push(trimmed);
       return true;
     },

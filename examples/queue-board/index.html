@@ -11,20 +11,23 @@
     <form>
       <label for="title">Task title</label>
       <input id="title" name="title" required>
-      <button type="submit">Add task</button>
+      <button id="add" type="submit">Add task</button>
     </form>
     <p><output aria-live="polite">Queue empty</output></p>
+    <p id="capacity" aria-live="polite"></p>
     <p>Estimates assume a fixed 5 minutes per preceding task. Actual wait times may vary.</p>
     <ol aria-label="Waiting tasks"></ol>
     <button id="finish" type="button" disabled>Finish next task</button>
   </main>
 
   <script type="module">
-    import { createQueue, queueText } from "./queue.mjs";
+    import { createQueue, QUEUE_CAPACITY, queueText } from "./queue.mjs";
 
     const queue = createQueue();
     const form = document.querySelector("form");
     const title = document.querySelector("#title");
+    const add = document.querySelector("#add");
+    const capacity = document.querySelector("#capacity");
     const output = document.querySelector("output");
     const list = document.querySelector("ol");
     const finish = document.querySelector("#finish");
@@ -39,8 +42,13 @@
         items.append(item);
       }
       list.replaceChildren(items);
-      output.textContent = queueText(entries.length);
-      finish.disabled = entries.length === 0;
+      const count = entries.length;
+      const full = count >= QUEUE_CAPACITY;
+      const usage = `Capacity: ${count}/${QUEUE_CAPACITY}`;
+      output.textContent = queueText(count);
+      capacity.textContent = full ? `${usage} — Queue full` : usage;
+      add.disabled = full;
+      finish.disabled = count === 0;
     }
 
     form.addEventListener("submit", (event) => {
@@ -55,6 +63,8 @@
       queue.finishNext();
       renderQueue();
     });
+
+    renderQueue();
   </script>
 </body>
 </html>

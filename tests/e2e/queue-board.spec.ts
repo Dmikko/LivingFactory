@@ -80,6 +80,53 @@ test("updates positions, statuses, and wait estimates through the FIFO queue", a
   await expect(finish).toBeDisabled();
 });
 
+test("shows full capacity and reopens a slot when the oldest task finishes", async ({ page }, testInfo) => {
+  const title = page.getByRole("textbox", { name: "Task title" });
+  const add = page.getByRole("button", { name: "Add task" });
+  const finish = page.getByRole("button", { name: "Finish next task" });
+  const capacity = page.locator("#capacity");
+  const count = page.getByRole("status");
+  const items = page.getByRole("list", { name: "Waiting tasks" }).getByRole("listitem");
+
+  await expect(capacity).toHaveText("Capacity: 0/5");
+  await expect(add).toBeEnabled();
+
+  for (const [index, name] of ["Review", "Build", "Review", "Test", "Ship"].entries()) {
+    await title.fill(name);
+    await add.click();
+    if (index < 4) await expect(capacity).toHaveText(`Capacity: ${index + 1}/5`);
+  }
+
+  await expect(capacity).toHaveText("Capacity: 5/5 — Queue full");
+  await expect(count).toHaveText("5 tasks waiting");
+  await expect(add).toBeDisabled();
+  await expect(items).toHaveCount(5);
+  await page.screenshot({ path: testInfo.outputPath("queue-full.png") });
+
+  const fullQueue = await items.allTextContents();
+  await title.fill("Pack");
+  await title.press("Enter");
+  await expect(items).toHaveText(fullQueue);
+
+  await finish.click();
+  await expect(capacity).toHaveText("Capacity: 4/5");
+  await expect(count).toHaveText("4 tasks waiting");
+  await expect(add).toBeEnabled();
+  await expect(items.first()).toHaveText("Build — Next — Est. wait: 0 min");
+  await expect(items.first()).toHaveAttribute("value", "1");
+
+  await add.click();
+  await expect(capacity).toHaveText("Capacity: 5/5 — Queue full");
+  await expect(add).toBeDisabled();
+  await expect(items).toHaveText([
+    "Build — Next — Est. wait: 0 min",
+    "Review — Waiting — Est. wait: 5 min",
+    "Test — Waiting — Est. wait: 10 min",
+    "Ship — Waiting — Est. wait: 15 min",
+    "Pack — Waiting — Est. wait: 20 min",
+  ]);
+});
+
 test("renders task titles as literal text on a narrow screen", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const title = page.getByRole("textbox", { name: "Task title" });
@@ -95,4 +142,5 @@ test("renders task titles as literal text on a narrow screen", async ({ page }, 
   await page.reload();
   await expect(page.getByRole("listitem")).toHaveCount(0);
   await expect(page.getByRole("status")).toHaveText("Queue empty");
+  await expect(page.locator("#capacity")).toHaveText("Capacity: 0/5");
 });
