@@ -19,12 +19,15 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/queue-board/");
 });
 
-test("updates positions and statuses as named tasks move through the FIFO queue", async ({ page }, testInfo) => {
+test("updates positions, statuses, and wait estimates through the FIFO queue", async ({ page }, testInfo) => {
   const title = page.getByRole("textbox", { name: "Task title" });
   const add = page.getByRole("button", { name: "Add task" });
   const finish = page.getByRole("button", { name: "Finish next task" });
   const items = page.getByRole("list", { name: "Waiting tasks" }).getByRole("listitem");
   const count = page.getByRole("status");
+
+  await expect(page.getByText("Estimates assume a fixed 5 minutes per preceding task. Actual wait times may vary.")).toBeVisible();
+  await expect(items).toHaveCount(0);
 
   await expect(count).toHaveText("Queue empty");
   await expect(finish).toBeDisabled();
@@ -37,29 +40,39 @@ test("updates positions and statuses as named tasks move through the FIFO queue"
 
   await title.fill("  Review  ");
   await title.press("Enter");
-  await expect(items).toHaveText(["Review — Next"]);
+  await expect(items).toHaveText(["Review — Next — Est. wait: 0 min"]);
   await expect(items.first()).toHaveAttribute("value", "1");
   await expect(count).toHaveText("1 task waiting");
   await expect(finish).toBeEnabled();
 
   await title.fill("Build");
   await add.click();
-  await expect(items).toHaveText(["Review — Next", "Build — Waiting"]);
+  await expect(items).toHaveText([
+    "Review — Next — Est. wait: 0 min",
+    "Build — Waiting — Est. wait: 5 min",
+  ]);
   await expect(items.nth(1)).toHaveAttribute("value", "2");
   await title.fill("Review");
   await add.click();
-  await expect(items).toHaveText(["Review — Next", "Build — Waiting", "Review — Waiting"]);
+  await expect(items).toHaveText([
+    "Review — Next — Est. wait: 0 min",
+    "Build — Waiting — Est. wait: 5 min",
+    "Review — Waiting — Est. wait: 10 min",
+  ]);
   await expect(items.nth(2)).toHaveAttribute("value", "3");
   await expect(count).toHaveText("3 tasks waiting");
   await page.screenshot({ path: testInfo.outputPath("queue-desktop.png") });
 
   await finish.click();
-  await expect(items).toHaveText(["Build — Next", "Review — Waiting"]);
+  await expect(items).toHaveText([
+    "Build — Next — Est. wait: 0 min",
+    "Review — Waiting — Est. wait: 5 min",
+  ]);
   await expect(items.nth(0)).toHaveAttribute("value", "1");
   await expect(items.nth(1)).toHaveAttribute("value", "2");
   await expect(count).toHaveText("2 tasks waiting");
   await finish.click();
-  await expect(items).toHaveText(["Review — Next"]);
+  await expect(items).toHaveText(["Review — Next — Est. wait: 0 min"]);
   await expect(items.first()).toHaveAttribute("value", "1");
   await finish.click();
   await expect(items).toHaveCount(0);
@@ -75,7 +88,7 @@ test("renders task titles as literal text on a narrow screen", async ({ page }, 
   await title.press("Enter");
 
   const item = page.getByRole("listitem");
-  await expect(item).toHaveText(`${markup} — Next`);
+  await expect(item).toHaveText(`${markup} — Next — Est. wait: 0 min`);
   await expect(item.locator("strong")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("queue-mobile.png") });
 

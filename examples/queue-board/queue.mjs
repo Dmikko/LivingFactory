@@ -16,6 +16,7 @@ export function createQueue() {
         title,
         position: index + 1,
         status: index === 0 ? "Next" : "Waiting",
+        estimatedWaitMinutes: index * 5,
       }));
     },
     add(title) {

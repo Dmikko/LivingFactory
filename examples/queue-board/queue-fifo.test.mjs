@@ -25,25 +25,25 @@ test("finishes tasks in insertion order and keeps duplicate titles as separate e
   assert.deepEqual(queue.tasks, []);
 });
 
-test("derives positions and statuses from the current queue", () => {
+test("derives positions, statuses, and estimated waits from the current queue", () => {
   const queue = createQueue();
   queue.add("Review");
   assert.deepEqual(queue.entries, [
-    { title: "Review", position: 1, status: "Next" },
+    { title: "Review", position: 1, status: "Next", estimatedWaitMinutes: 0 },
   ]);
 
   queue.add("Build");
   queue.add("Review");
   assert.deepEqual(queue.entries, [
-    { title: "Review", position: 1, status: "Next" },
-    { title: "Build", position: 2, status: "Waiting" },
-    { title: "Review", position: 3, status: "Waiting" },
+    { title: "Review", position: 1, status: "Next", estimatedWaitMinutes: 0 },
+    { title: "Build", position: 2, status: "Waiting", estimatedWaitMinutes: 5 },
+    { title: "Review", position: 3, status: "Waiting", estimatedWaitMinutes: 10 },
   ]);
 
   queue.finishNext();
   assert.deepEqual(queue.entries, [
-    { title: "Build", position: 1, status: "Next" },
-    { title: "Review", position: 2, status: "Waiting" },
+    { title: "Build", position: 1, status: "Next", estimatedWaitMinutes: 0 },
+    { title: "Review", position: 2, status: "Waiting", estimatedWaitMinutes: 5 },
   ]);
 });
 
