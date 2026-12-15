@@ -1,3 +1,4 @@
+import { exampleCommand, examplePassed } from "./criteria.ts";
 import { execFile } from "node:child_process";
 import {
   chmod,
@@ -33,6 +34,8 @@ export async function verifyIntegration(
   run: Execution,
   record: (check: Check) => void,
   head: string,
+  sourceRef = "HEAD",
+  previousTests: string[] = [],
 ) {
   const receipt = await mkdtemp(join(tmpdir(), "living-factory-verification-"));
   const bundle = join(receipt, "source.bundle");
@@ -40,7 +43,7 @@ export async function verifyIntegration(
     name = "Prepare isolated verifier",
     completed = false;
   try {
-    await plumbing(cwd, ["bundle", "create", bundle, "HEAD"]);
+    await plumbing(cwd, ["bundle", "create", bundle, sourceRef]);
     if ((await stat(bundle)).size > 128 * 1024 * 1024)
       throw Error("Git bundle exceeds the verification limit.");
     await chmod(bundle, 0o644);
@@ -103,14 +106,28 @@ export async function verifyIntegration(
     const steps: [string, string[]][] = [];
     if (run.verification)
       steps.push(["Agent test", ["node", "--test", run.verification.file]]);
+    for (const test of new Set(previousTests))
+      if (test !== run.verification?.file)
+        steps.push(["Predecessor test " + test, ["node", "--test", test]]);
+    for (const [i, c] of (run.followUp?.criteria ?? []).entries())
+      if (c.kind === "example")
+        steps.push([
+          "Acceptance example " + (i + 1),
+          ["node", ...exampleCommand(c)],
+        ]);
     for (const check of ["typecheck", "lint", "test", "build", "test:e2e"])
       steps.push([check, ["npm", "run", check]]);
     for (const [label, args] of steps) {
       name = label;
-      await docker(
+      const receipt = await docker(
         ["exec", "--workdir", "/work/tree", container, ...args],
         180000,
       );
+      if (
+        label.startsWith("Acceptance example ") &&
+        !examplePassed(receipt.stdout)
+      )
+        throw Error("Acceptance assertion did not finish.");
       record({ name, exit: 0, detail: "Passed" });
     }
     name = "Verify checkout";

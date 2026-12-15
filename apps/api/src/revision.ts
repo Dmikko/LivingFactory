@@ -4,7 +4,13 @@ import { lstat, mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { baseCommit, changedFiles, worktreeFor } from "./worktree.ts";
-import type { Execution, ReviewFile } from "@factory/contracts";
+import type { Ledger } from "./ledger.ts";
+import type {
+  Execution,
+  ReviewFile,
+  ReviewSnapshot,
+  RevisionEntry,
+} from "@factory/contracts";
 
 export class ReviewError extends Error {}
 const sizeLimit = 128 * 1024;
@@ -168,7 +174,8 @@ export async function snapshot(repo: string, run: Execution) {
   )
     throw new ReviewError("Execution worktree identity changed.");
   const target = await baseCommit(repo);
-  const paths = await changedFiles(root, run.base);
+  const start = run.followUp?.sourceCommit ?? run.base;
+  const paths = await changedFiles(root, start);
   if (paths.length > 96)
     throw new ReviewError("Review exceeds the 96-file limit.");
   const temp = await mkdtemp(join(tmpdir(), "factory-review-")),
@@ -177,7 +184,7 @@ export async function snapshot(repo: string, run: Execution) {
   let blocked = false,
     total = 0;
   try {
-    await plumbing(root, ["read-tree", run.base], undefined, index);
+    await plumbing(root, ["read-tree", start], undefined, index);
     const deadline = Date.now() + 60000;
     for (const path of paths) {
       if (Date.now() > deadline)
@@ -186,7 +193,7 @@ export async function snapshot(repo: string, run: Execution) {
         !safePath(path) || sensitive.test(path) ? "Restricted path" : undefined;
       const old = reason
         ? ""
-        : await plumbing(root, ["ls-tree", "-z", run.base, "--", path]);
+        : await plumbing(root, ["ls-tree", "-z", start, "--", path]);
       const [mode, , blob] = old.split("\t")[0].split(" ");
       if (old && !["100644", "100755"].includes(mode)) reason = "Special file";
       if (old && !reason) {
@@ -244,29 +251,110 @@ export async function snapshot(repo: string, run: Execution) {
     const tree = (
       await plumbing(root, ["write-tree"], undefined, index)
     ).trim();
-    return await renderTree(
-      root,
-      run.id,
-      run.base,
-      target,
-      tree,
+    return await renderTree(root, run.id, run.base, target, tree, {
       files,
       blocked,
-    );
+    });
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
 }
 
+export async function retainRevision(
+  ledger: Ledger,
+  repo: string,
+  taskId: string,
+  run: Execution,
+  s: ReviewSnapshot,
+  sourceCommit?: string,
+) {
+  if (!s.eligible)
+    throw new ReviewError("A complete reviewable snapshot is required.");
+  const existing = ledger.db
+    .prepare(
+      "SELECT source_commit FROM revisions WHERE task_id=? AND run_id=? AND revision=?",
+    )
+    .get(taskId, run.id, s.revision);
+  if (existing) {
+    if (sourceCommit && sourceCommit !== existing.source_commit)
+      throw new ReviewError("The verified source commit differs from the retained revision.");
+    return String(existing.source_commit);
+  }
+  const parent = run.followUp?.sourceCommit ?? run.base;
+  if (sourceCommit && (
+    !/^[a-f0-9]{40,64}$/.test(sourceCommit) ||
+    (await plumbing(repo, ["rev-parse", sourceCommit + "^{tree}"])).trim() !== s.tree ||
+    (await plumbing(repo, ["rev-list", "--parents", "-n", "1", sourceCommit])).trim() !== sourceCommit + " " + parent
+  ))
+    throw new ReviewError("The verified source commit does not match the retained revision.");
+  let commit = sourceCommit ?? (
+    await plumbing(repo, [
+      "-c",
+      "user.name=Living Factory",
+      "-c",
+      "user.email=factory@localhost",
+      "commit-tree",
+      s.tree,
+      "-p",
+      parent,
+      "-m",
+      "Retain revision " + s.revision,
+    ])
+  ).trim();
+  const ref = "refs/factory/revisions/" + s.revision;
+  try {
+    await plumbing(repo, [
+      "update-ref",
+      ref,
+      commit,
+      "0".repeat(commit.length),
+    ]);
+  } catch {
+    commit = (
+      await plumbing(repo, ["rev-parse", "--verify", ref + "^{commit}"])
+    ).trim();
+    if (
+      (sourceCommit && commit !== sourceCommit) ||
+      (await plumbing(repo, ["rev-parse", commit + "^{tree}"])).trim() !== s.tree
+    )
+      throw new ReviewError("Revision reference mismatch.");
+  }
+  ledger.db
+    .prepare(
+      "INSERT INTO revisions(revision,task_id,run_id,parent,source_commit,snapshot,created) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+    )
+    .run(
+      s.revision,
+      taskId,
+      run.id,
+      run.followUp?.revision ?? null,
+      commit,
+      JSON.stringify(s),
+      run.ended ?? new Date().toISOString(),
+    );
+  return commit;
+}
+export function revisionList(ledger: Ledger, taskId: string) {
+  return ledger.db
+    .prepare(
+      'SELECT revision,run_id AS "runId",parent,source_commit AS "commit",created FROM revisions WHERE task_id=? ORDER BY rowid',
+    )
+    .all(taskId) as unknown as RevisionEntry[];
+}
 export async function renderTree(
   root: string,
   id: string,
   base: string,
   target: string,
   tree: string,
-  files: ReviewFile[] = [],
-  blocked = false,
+  options: {
+    files?: ReviewFile[];
+    blocked?: boolean;
+    ignoreLineEndings?: boolean;
+  } = {},
 ) {
+  const files = options.files ?? [];
+  let blocked = options.blocked ?? false;
   const flags = [
     "diff",
     "--no-ext-diff",
@@ -284,6 +372,7 @@ export async function renderTree(
       path = status.startsWith("R") ? names[i++] : first;
     const patch = await plumbing(root, [
       ...flags,
+      ...(options.ignoreLineEndings ? ["--ignore-cr-at-eol"] : []),
       base,
       tree,
       "--",

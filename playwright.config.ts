@@ -3,12 +3,15 @@ import { existsSync } from "node:fs";
 const chrome =
   process.platform === "win32" &&
   existsSync("C:/Program Files/Google/Chrome/Application/chrome.exe");
+const webPort = process.env.LF_TEST_PORT ?? "5193";
+const apiPort = process.env.LF_TEST_API_PORT ?? "4393";
+const baseURL = "http://127.0.0.1:" + webPort;
 export default defineConfig({
   testDir: "./tests/e2e",
   workers: 1,
   timeout: 45000,
   use: {
-    baseURL: "http://127.0.0.1:5193",
+    baseURL,
     viewport: { width: 1440, height: 960 },
     channel: chrome ? "chrome" : undefined,
     launchOptions: {
@@ -24,11 +27,11 @@ export default defineConfig({
     command: "node scripts/dev.mjs",
     env: {
       FACTORY_DB: ":memory:",
-      PORT: "5193",
-      API_PORT: "4393",
+      PORT: webPort,
+      API_PORT: apiPort,
       DEMO_TICK_MS: "1000",
     },
-    url: "http://127.0.0.1:5193/api/health",
+    url: baseURL + "/api/health",
     reuseExistingServer: false,
   },
 });

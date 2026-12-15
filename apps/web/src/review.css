@@ -1,4 +1,5 @@
-dialog:has(.code-review) {
+dialog:has(.code-review),
+dialog:has(.revision-comparison) {
   width: min(920px, 94vw);
 }
 .code-review {
@@ -65,6 +66,34 @@ dialog:has(.code-review) {
 }
 .patch-line.hunk {
   color: #a0ccdf;
+}
+.feedback-editor label,
+.comparison-cards label {
+  display: grid;
+  gap: 4px;
+  margin: 0.45rem 0;
+}
+.feedback-editor fieldset,
+.comparison-cards section {
+  border: 1px solid #bdc9bf;
+  border-radius: 6px;
+  padding: 0.65rem;
+  min-width: 0;
+}
+.feedback-editor fieldset {
+  margin: 0.6rem 0;
+}
+.feedback-editor textarea {
+  min-height: 4rem;
+}
+.comparison-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 0.6rem;
+}
+.criterion-results small {
+  display: block;
+  overflow-wrap: anywhere;
 }
 .patch-line b {
   color: #d8d5ff;

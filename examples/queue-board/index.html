@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Queue board</title>
+<main><h1>Queue board</h1><p><output aria-live="polite">Queue empty</output></p><button id="add">Add task</button> <button id="finish" disabled>Finish next task</button></main>
+<script type="module">
+import {queueText} from "./queue.mjs";
+let count = 0;
+const output = document.querySelector("output"), finish = document.querySelector("#finish");
+function update(delta) { count += delta; output.textContent = queueText(count); finish.disabled = count === 0; }
+document.querySelector("#add").onclick = () => update(1);
+finish.onclick = () => update(-1);
+</script></html>

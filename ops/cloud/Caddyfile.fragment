@@ -1,0 +1,9 @@
+{$FACTORY_API_HOST:api.factory.dmikko.com} {
+  @allowed path /api/* /healthz /readyz
+  handle @allowed {
+    reverse_proxy 127.0.0.1:4810 {
+      flush_interval -1
+    }
+  }
+  respond 404
+}

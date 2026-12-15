@@ -1,0 +1,56 @@
+name: lf-staging-hub
+x-runtime: &runtime
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  init: true
+  restart: unless-stopped
+  pids_limit: 128
+  cpus: 0.5
+  mem_limit: 512m
+  tmpfs: [/tmp:size=64m]
+  logging:
+    driver: json-file
+    options: {max-size: "8m", max-file: "3"}
+services:
+  gateway:
+    <<: *runtime
+    build: {context: ../.., dockerfile: ops/cloud/Dockerfile, target: app}
+    image: living-factory-gateway:${LF_RELEASE:?}
+    environment:
+      FACTORY_WEB_ORIGIN: ${FACTORY_WEB_ORIGIN:?}
+      FACTORY_API_ORIGIN: ${FACTORY_API_ORIGIN:?}
+      FACTORY_CORE_URL: http://core:8081
+      FACTORY_CORE_TOKEN_FILE: /run/secrets/core_token
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?}
+      GITHUB_CLIENT_SECRET_FILE: /run/secrets/oauth_secret
+      GITHUB_OPERATOR_IDS: ${EXAM_OPERATOR_ID:?}
+    secrets: [core_token, oauth_secret]
+    networks:
+      control:
+      edge:
+        aliases: [lf-staging-gateway]
+  core:
+    <<: *runtime
+    build: {context: ../.., dockerfile: ops/cloud/Dockerfile, target: staging-core}
+    image: living-factory-staging-core:${LF_RELEASE:?}
+    environment:
+      FACTORY_REPO: /workspace
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /workspace
+      FACTORY_DATABASE_URL_FILE: /run/secrets/database_url
+      FACTORY_CORE_TOKEN_FILE: /run/secrets/core_token
+    volumes:
+      - ${FACTORY_STAGING_REPO:?}:/workspace:ro
+    secrets: [database_url, core_token]
+    networks: [control, database]
+    stop_grace_period: 60s
+networks:
+  control: {internal: true}
+  database: {external: true, name: lf-staging-db_private}
+  edge: {external: true, name: lf-staging-edge}
+secrets:
+  core_token: {file: "${FACTORY_SECRETS_DIR:?}/core_token"}
+  database_url: {file: "${FACTORY_SECRETS_DIR:?}/database_url"}
+  oauth_secret: {file: "${FACTORY_SECRETS_DIR:?}/oauth_secret"}

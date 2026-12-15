@@ -1,0 +1,50 @@
+.goal-view {
+  display: grid;
+  gap: 1rem;
+}
+.goal-panel {
+  padding: 1.3rem;
+  display: grid;
+  gap: 0.6rem;
+  overflow-wrap: anywhere;
+}
+.goal-panel p,
+.goal-panel h2,
+.goal-panel h3 {
+  margin: 0.3rem 0;
+}
+.goal-panel label,
+.goal-actions label {
+  display: grid;
+  gap: 0.35rem;
+}
+.goal-panel label:has([type="checkbox"]) {
+  display: block;
+}
+.goal-panel textarea {
+  min-height: 3rem;
+}
+.goal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1rem;
+}
+.goal-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.goal-actions select {
+  max-width: min(65vw, 32rem);
+}
+.goal-steps li {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid #dde4da;
+}
+.goal-panel button {
+  justify-self: start;
+}
+.goal-panel details {
+  margin: 0.5rem 0;
+}

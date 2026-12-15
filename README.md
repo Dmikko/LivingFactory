@@ -1,6 +1,6 @@
 # Living Factory
 
-A local software factory with Demo and Live execution across four floating islands. Explore the world, inspect the agents, and follow a task through planning, implementation, tests, and release approval.
+A software factory with Demo and Live views across four floating islands. Explore the world, inspect the agents, and follow a task through planning, implementation, tests, and release approval.
 
 ![Factory overview](docs/screenshots/desktop.png)
 
@@ -34,7 +34,11 @@ Open **http://127.0.0.1:5173/**. The API health check is available at **http://1
 
 Install a browser with `npx playwright install chromium` before running E2E. On Windows the suite can use an installed Chrome. The suite starts an isolated factory on ports 5193 and 4393. Screenshots and failure traces go to `test-results/`. The [mobile screenshot](docs/screenshots/mobile.png) shows the narrow layout.
 
-## Live coding
+## Protected staging and exam
+
+The protected Netlify Hub uses GitHub operator sign-in through the Oracle gateway. The Live view can inspect retained tasks and revisions over SSE. Staging has verified Issue refinement and an offline GitHub Actions execution. The automated exam coding and PR loop still awaits live acceptance. [Staging Hub](https://staging.factory.dmikko.com) | [Architecture](ARCHITECTURE.md#protected-staging) | [Exam evidence and readiness](docs/cloud-exam.md) | [Deployment and recovery](docs/protected-staging.md)
+
+## Local Live coding
 
 Click **Demo mode** in the header to switch views, or select **Live · Codex** when creating a task. Enter the coding scope and an optional repository-relative Node test file. Review the base commit, scope, verification command and token threshold in the inspector. **Approve start** authorizes that exact attempt. Creating the task or requesting a retry leaves it pending.
 
@@ -42,7 +46,7 @@ The server uses the pinned official Codex App Server with your existing local Co
 
 One Live attempt can run at a time. The runner branches from the reviewed commit into `.cache/worktrees/<run-id>`. Published activity includes observed tool lifecycles, exit codes, thread and turn IDs, changed paths and the independent Node test result. **Cancel run** stops the attempt. Review retained changes with `git -C "<worktree>" status --short` and open the files from the inspector’s worktree path. Integration with the main branch is a separate human decision.
 
-## Persistence and limits
+## Local persistence and limits
 
 The local server stores both modes in `.cache/factory.sqlite`. Stop the server before copying the database. Restarting restores tasks, attempts, approval decisions, agent states and event history. An interrupted run requires a fresh approval. Run worktrees are retained for inspection.
 

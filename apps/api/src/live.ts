@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { eventSchema, islands, liveInput } from "@factory/contracts";
@@ -14,7 +14,12 @@ import type {
 import { Ledger } from "./ledger.ts";
 import { LocalCodex } from "./codex.ts";
 import { baseCommit, changedFiles, checkout, worktreeFor } from "./worktree.ts";
+import { snapshot, retainRevision } from "./revision.ts";
+import type { Feedback } from "@factory/contracts";
 import { RingStore } from "./factory.ts";
+import type { ActionsExecution } from "./actions-execution.ts";
+import { actionsIdentityMismatch } from "./actions.ts";
+import { examApproval, examWallSeconds } from "./actions-exam.ts";
 
 const budget = z.object({
   maxWallSecondsPerTask: z.number().positive().max(3600),
@@ -32,6 +37,7 @@ export const limits = budget.parse(
 const transient = (s: RunStatus) =>
   ["starting", "running", "verifying"].includes(s);
 export class Conflict extends Error {}
+export const runnerUnavailable = "Live execution is unavailable on staging until an isolated runner is connected.";
 export class LiveFactory {
   state: FactoryState;
   store = new RingStore();
@@ -39,7 +45,9 @@ export class LiveFactory {
   private ledger: Ledger;
   private policy: typeof limits;
   readonly repo: string;
+  readonly executionAvailable: boolean;
   private adapter: CodexAppServerAdapter;
+  private remote?: ActionsExecution;
   private active?: {
     id: string;
     controller: AbortController;
@@ -50,9 +58,13 @@ export class LiveFactory {
     repo: string,
     adapter: CodexAppServerAdapter = new LocalCodex(),
     policy = limits,
+    executionAvailable = true,
+    remote?: ActionsExecution,
   ) {
     this.ledger = ledger;
     this.repo = repo;
+    this.executionAvailable = executionAvailable;
+    this.remote = remote;
     this.adapter = adapter;
     this.policy = budget.parse(policy);
     this.state = ledger.load("live") ?? {
@@ -64,10 +76,23 @@ export class LiveFactory {
       agents: islands.map((i) => ({ id: i.id, status: "idle", taskId: null })),
       events: [],
     };
+    this.state.runnerStatus = executionAvailable ? "ready" : "unavailable";
     this.state.events.forEach((e) => this.store.append(e));
     for (const t of this.state.tasks) {
       const run = this.current(t);
-      if (transient(run.status))
+      if (this.remote && run.status === "failed" && run.error === actionsIdentityMismatch &&
+          run.remote?.githubId && !run.remote.stopped && !this.active &&
+          !run.revisionId) {
+        run.status = "starting";
+        run.error = undefined;
+        run.ended = undefined;
+        t.status = "queued";
+        this.activity(t, "Reconciling the previously dispatched Actions run.");
+        this.notify();
+      }
+      if (transient(run.status) && run.remote && this.remote && !this.active)
+        this.watchRemote(t, run);
+      else if (transient(run.status))
         this.finish(
           t,
           "interrupted",
@@ -83,10 +108,27 @@ export class LiveFactory {
     if (!t) throw new Conflict("Live task does not exist.");
     return t;
   }
-  private notify() {
+  private notify(feedbackRevision?: string) {
+    if (this.executionAvailable || this.remote) {
+      const active = this.state.tasks.some((task) => transient(this.current(task).status));
+      const latest = this.state.tasks.flatMap((task) => task.execution?.runs ?? [])
+        .filter((run) => run.decided && run.ended)
+        .sort((a, b) => b.ended!.localeCompare(a.ended!))[0];
+      this.state.runnerStatus = active
+        ? "running"
+        : latest?.status === "failed" || latest?.status === "timed_out"
+          ? "blocked"
+          : this.executionAvailable || this.remote?.ready || this.remote?.examReady ? "ready" : "unavailable";
+    }
     this.state.events = this.store.after(0);
-    this.ledger.save(this.state);
+    this.ledger.save(this.state, feedbackRevision);
     for (const f of this.listeners) f();
+  }
+  async checkRemote() {
+    if (this.remote) {
+      await this.remote.check();
+      this.notify();
+    }
   }
   private append(t: Task, input: EventInput) {
     const event = eventSchema.parse({
@@ -127,9 +169,21 @@ export class LiveFactory {
       payload: { agentId: id, status },
     });
   }
-  async create(input: z.infer<typeof liveInput>) {
+  planning = false;
+  get occupied() {
+    return Boolean(this.active || this.planning);
+  }
+  async create(
+    input: z.infer<typeof liveInput>,
+    scoped?: {
+      id: string;
+      base: string;
+      goal?: Task["goal"];
+      exam?: Task["exam"];
+    },
+  ) {
     const data = liveInput.parse(input),
-      base = await baseCommit(this.repo);
+      base = scoped?.base ?? (await baseCommit(this.repo));
     const run: Execution = {
       id: randomUUID(),
       status: "pending",
@@ -142,7 +196,9 @@ export class LiveFactory {
       files: [],
     };
     const t: Task = {
-      id: "LIVE-" + randomUUID(),
+      id: scoped?.id ?? "LIVE-" + randomUUID(),
+      ...(scoped?.goal ? { goal: scoped.goal } : {}),
+      ...(scoped?.exam ? { exam: scoped.exam } : {}),
       title: data.title,
       created: run.requested,
       status: "blocked",
@@ -158,15 +214,96 @@ export class LiveFactory {
     };
     this.state.tasks.push(t);
     this.append(t, { type: "task.created", payload: { title: t.title } });
-    this.append(t, {
-      type: "approval.required",
-      payload: {
-        agentId: t.island,
-        reason: "Review the scope and approve local Codex execution.",
-      },
-    });
+    if (t.exam)
+      this.activity(
+        t,
+        "Queued under human GitHub approval " + t.exam.approvalId,
+      );
+    else if (t.goal)
+      this.activity(
+        t,
+        "Queued under approved goal plan " + t.goal.revision.slice(0, 12),
+      );
+    else
+      this.append(t, {
+        type: "approval.required",
+        payload: {
+          agentId: t.island,
+          reason: "Review the scope and approve local Codex execution.",
+        },
+      });
     this.notify();
     return t;
+  }
+  followUp(
+    id: string,
+    parent: Execution,
+    request: Feedback,
+    sourceCommit: string,
+  ) {
+    const task = this.task(id),
+      runs = task.execution!.runs;
+    const previous = runs.find(
+      (r) => r.followUp?.revision === request.revision,
+    );
+    if (previous) {
+      if (
+        previous.followUp?.feedback !== request.feedback ||
+        JSON.stringify(previous.followUp.criteria) !==
+          JSON.stringify(request.criteria)
+      )
+        throw new Conflict("Feedback was already submitted for this revision.");
+      return previous;
+    }
+    if (
+      this.current(task) !== parent ||
+      !["completed", "failed"].includes(parent.status)
+    )
+      throw new Conflict(
+        "Only the latest finished attempt can receive feedback.",
+      );
+    const depth = (parent.followUp?.depth ?? 0) + 1;
+    if (depth > 3)
+      throw new Conflict(
+        "The limit of three follow-up revisions has been reached.",
+      );
+    const child: Execution = {
+      id: randomUUID(),
+      status: "pending",
+      requested: new Date().toISOString(),
+      files: [],
+      base: parent.base,
+      tokenLimit: parent.tokenLimit,
+      budgetPolicy: parent.budgetPolicy,
+      profile: parent.profile,
+      softPercent: parent.softPercent,
+      followUp: { ...request, parentRunId: parent.id, sourceCommit, depth },
+    };
+    parent.revisionId ??= request.revision;
+    runs.push(child);
+    task.status = "blocked";
+    task.progress = 0;
+    task.island = "development";
+    this.activity(
+      task,
+      "Changes requested on " + request.revision.slice(0, 12),
+    );
+    if (task.goal)
+      this.activity(
+        task,
+        "Repair queued under approved goal plan " +
+          task.goal.revision.slice(0, 12),
+      );
+    else
+      this.append(task, {
+        type: "approval.required",
+        payload: {
+          agentId: task.island,
+          reason: "Review feedback and approve a separate follow-up workspace.",
+        },
+      });
+    this.notify(request.revision);
+    return child;
   }
   retry(id: string, tokenLimit = this.policy.maxTotalTokensPerTask) {
     const t = this.task(id),
@@ -174,7 +311,8 @@ export class LiveFactory {
       previous = this.current(t);
     if (
       !["failed", "timed_out", "interrupted"].includes(previous.status) ||
-      runs.length > this.policy.maxRetriesPerTask
+      runs.filter((r) => r.followUp?.revision === previous.followUp?.revision)
+        .length > this.policy.maxRetriesPerTask
     )
       throw new Conflict("No further retry is available.");
     runs.push({
@@ -184,6 +322,7 @@ export class LiveFactory {
       profile: previous.profile,
       budgetPolicy: previous.budgetPolicy,
       softPercent: previous.softPercent,
+      followUp: previous.followUp,
       base: previous.base,
       requested: new Date().toISOString(),
       files: [],
@@ -201,23 +340,50 @@ export class LiveFactory {
     });
     this.notify();
   }
-  approve(id: string, runId: string) {
+  approve(id: string, runId: string, deadline?: number) {
     const t = this.task(id),
       run = this.current(t);
-    if (this.active || run.status !== "pending" || run.id !== runId)
+    if (!this.executionAvailable && !(t.exam ? this.remote?.examReady : this.remote?.ready))
+      throw new Conflict(runnerUnavailable);
+    if (this.occupied || run.status !== "pending" || run.id !== runId)
       throw new Conflict(
         "This run is no longer pending or another live run is active.",
       );
+    if (this.remote) {
+      if (!this.remote.supports(t))
+        throw new Conflict("This task is outside the configured Actions runner scope.");
+      const exam = this.remote.examScope(t);
+      const limit = exam ? Math.min(examWallSeconds, this.policy.maxWallSecondsPerTask) : this.policy.maxWallSecondsPerTask;
+      const end = Math.min(deadline ?? Infinity, Date.now() + limit * 1000);
+      const expires = exam ? Math.floor(end / 1000) * 1000 : end;
+      const approval = exam ? examApproval(run.id, run.base, expires, exam) : createHash("sha256").update(JSON.stringify([
+        t.id, run.id, run.base, expires, t.execution!.instructions, t.execution!.testFile,
+      ])).digest("hex");
+      run.remote = { approval, workflowId: 0, workflowSha: "", deadline: expires, ...(exam ? { exam } : {}) };
+      run.status = "starting";
+      run.decision = "approved";
+      run.decided = new Date().toISOString();
+      t.status = "queued";
+      this.activity(t, "Start approved · requesting isolated GitHub Actions runner.");
+      this.notify();
+      this.watchRemote(t, run);
+      return;
+    }
     Object.assign(run, worktreeFor(this.repo, run.id), {
       status: "starting",
       decision: "approved",
       decided: new Date().toISOString(),
     });
     t.status = "queued";
-    this.activity(t, "Start approved · preparing isolated worktree");
+    this.activity(
+      t,
+      t.goal
+        ? "Dispatched under goal plan " + t.goal.revision.slice(0, 12)
+        : "Start approved · preparing isolated worktree",
+    );
     this.notify();
     const controller = new AbortController();
-    const done = this.execute(t, controller).finally(() => {
+    const done = this.execute(t, controller, deadline).finally(() => {
       this.active = undefined;
     });
     this.active = { id, controller, done };
@@ -233,7 +399,72 @@ export class LiveFactory {
     }
     if (this.active?.id !== id || !transient(run.status))
       throw new Conflict("This run is no longer active.");
+    if (run.remote) {
+      run.remote.stopped = "cancelled";
+      this.activity(t, "Operator requested Actions cancellation.");
+      this.notify();
+      return;
+    }
     this.active.controller.abort("cancelled");
+  }
+  recoverActions(taskId: string, runId: string, githubId: number) {
+    const task = this.task(taskId);
+    const run = this.current(task);
+    if (run.id !== runId || run.remote?.githubId !== githubId)
+      throw new Conflict("Recovery must identify the exact persisted Factory and GitHub runs.");
+    if (run.status === "completed" || run.status === "verifying") return;
+    if (!this.remote?.supports(task) || this.occupied || run.status !== "failed" ||
+        run.decision !== "approved" || !run.remote.dispatchRequested ||
+        run.remote.stopped || run.revisionId ||
+        !["GitHub Actions request failed (404).",
+          "GitHub Actions GET /actions/runs/" + githubId + " failed (404)."].includes(run.error ?? ""))
+      throw new Conflict("Only an approved offline Actions run stopped by a lookup 404 can be recovered.");
+    run.status = "verifying";
+    run.ended = undefined;
+    run.error = undefined;
+    task.status = "reviewing";
+    this.activity(task, "Recovering the completed Actions result for run " + githubId + ".");
+    this.notify();
+    this.watchRemote(task, run);
+  }
+  private watchRemote(task: Task, run: Execution) {
+    const remote = run.remote!;
+    const recovery = run.status === "verifying";
+    const controller = new AbortController();
+    const persist = (activity?: string) => {
+      if (activity) this.activity(task, activity);
+      if (run.status === "running" && task.progress === 25 &&
+          !this.state.agents.some((agent) => agent.taskId === task.id))
+        this.station(task, "development", "working");
+      this.notify();
+    };
+    const done = (async () => {
+      if (Date.now() >= remote.deadline && !remote.githubId)
+        remote.stopped ??= "timed_out";
+      const remaining = remote.deadline - Date.now();
+      const timer = !recovery && remaining > 0 ? setTimeout(() => {
+        remote.stopped ??= "timed_out";
+        persist("Actions wall-clock deadline reached.");
+      }, remaining) : undefined;
+      try {
+        if (recovery) {
+          await this.remote!.reconcileCompleted(this.ledger, this.repo, task, run, controller.signal);
+          persist("Independently verified revision and test receipt retained.");
+        } else {
+          await this.remote!.run(this.ledger, this.repo, task, run, controller.signal, persist);
+        }
+        if (!controller.signal.aborted)
+          this.finish(task, remote.stopped ?? "completed");
+      } catch (error) {
+        if (!controller.signal.aborted)
+          this.finish(task, "failed", error instanceof Error && !("cmd" in error) && !(error instanceof z.ZodError)
+            ? error.message.slice(0, 350) : "Actions execution could not be verified.");
+      } finally {
+        clearTimeout(timer);
+        this.active = undefined;
+      }
+    })();
+    this.active = { id: task.id, controller, done };
   }
   async close() {
     this.active?.controller.abort("interrupted");
@@ -260,17 +491,25 @@ export class LiveFactory {
     }
     this.notify();
   }
-  private async execute(t: Task, ctl: AbortController) {
+  private async execute(t: Task, ctl: AbortController, deadline?: number) {
     const run = this.current(t),
       signal = ctl.signal;
     const timer = setTimeout(
       () => ctl.abort("timed_out"),
-      this.policy.maxWallSecondsPerTask * 1000,
+      Math.min(
+        t.exam ? 30 * 60 * 1000 : this.policy.maxWallSecondsPerTask * 1000,
+        deadline === undefined ? Infinity : Math.max(1, deadline - Date.now()),
+      ),
     );
     let outcome: RunStatus = "completed",
       message: string | undefined;
     try {
-      await checkout(this.repo, run.id, run.base, signal);
+      await checkout(
+        this.repo,
+        run.id,
+        run.followUp?.sourceCommit ?? run.base,
+        signal,
+      );
       this.emit(t.id, {
         type: "run.activity",
         payload: { agentId: t.island, detail: "Isolated Git worktree ready" },
@@ -328,7 +567,6 @@ export class LiveFactory {
           ? error.message.slice(0, 350)
           : "Local execution setup failed. Check Git, sandbox policy and Codex configuration.";
     } finally {
-      clearTimeout(timer);
       try {
         if (run.worktree && existsSync(run.worktree))
           run.files = await changedFiles(run.worktree, run.base);
@@ -336,6 +574,26 @@ export class LiveFactory {
         if (outcome === "completed") outcome = "failed";
         message = (message ?? "") + " Unable to collect worktree changes.";
       }
+      if (
+        !signal.aborted &&
+        run.worktree &&
+        ["completed", "failed"].includes(outcome) &&
+        run.files.length
+      ) {
+        try {
+          const s = await snapshot(this.repo, run);
+          if (s.eligible) {
+            await retainRevision(this.ledger, this.repo, t.id, run, s);
+            run.revisionId = s.revision;
+          }
+        } catch {
+          if (outcome === "completed") outcome = "failed";
+          message =
+            (message ?? "") +
+            " Could not retain the immutable output revision.";
+        }
+      }
+      clearTimeout(timer);
       if (signal.aborted) {
         const reason = signal.reason;
         if (reason === "budget") {
@@ -352,6 +610,7 @@ export class LiveFactory {
           message = "Run cancelled by the user.";
         }
       }
+
       this.finish(t, outcome, message);
     }
   }

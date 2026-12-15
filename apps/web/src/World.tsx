@@ -164,7 +164,14 @@ export default function World({ state, select, online }: Props) {
         </span>
         <span>
           4 islands <b>·</b>{" "}
-          {state.mode === "live" ? "1 Codex runner" : "4 agents"}
+          {state.mode === "live"
+            ? ({
+                unavailable: "Runner unavailable",
+                ready: "Runner ready",
+                running: "Runner running",
+                blocked: "Last run failed",
+              } as const)[state.runnerStatus ?? "unavailable"]
+            : "4 agents"}
         </span>
       </div>
     </section>
