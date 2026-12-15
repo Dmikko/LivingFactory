@@ -1,0 +1,84 @@
+name: living-factory
+x-limits: &limits
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  init: true
+  restart: unless-stopped
+  pids_limit: 128
+  cpus: 0.5
+  mem_limit: 384m
+  tmpfs: [/tmp:size=64m]
+  logging:
+    driver: json-file
+    options: {max-size: "8m", max-file: "3"}
+services:
+  gateway:
+    <<: *limits
+    build: {context: ../.., dockerfile: ops/cloud/Dockerfile, target: app}
+    image: living-factory-gateway:${LF_RELEASE:?release required}
+    ports: ["127.0.0.1:4810:8080"]
+    networks: [control, outbound]
+    environment:
+      FACTORY_WEB_ORIGIN: ${FACTORY_WEB_ORIGIN:?}
+      FACTORY_API_ORIGIN: ${FACTORY_API_ORIGIN:?}
+      FACTORY_CORE_URL: ${FACTORY_CORE_URL:-http://core:8081}
+      FACTORY_CORE_TOKEN_FILE: /run/secrets/core_token
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?}
+      GITHUB_CLIENT_SECRET_FILE: /run/secrets/oauth_secret
+      GITHUB_OPERATOR_IDS: ${EXAM_OPERATOR_ID:?}
+    secrets: [core_token, oauth_secret]
+    healthcheck:
+      test: ["CMD","node","-e","require('http').get({host:'localhost',port:8080,path:'/healthz',headers:{Host:new URL(process.env.FACTORY_API_ORIGIN).host}},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  core:
+    <<: *limits
+    # Run this profile only on dedicated, measured runner compute.
+    profiles: [runner]
+    build: {context: ../.., dockerfile: ops/cloud/Dockerfile, target: core}
+    image: living-factory-core:${LF_RELEASE:?}
+    networks: [control, outbound]
+    expose: ["8081","8082"]
+    group_add: ["${DOCKER_GID:-999}"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /srv/living-factory/repo:/srv/living-factory/repo
+      - /srv/living-factory/receipts:/srv/living-factory/receipts
+    environment:
+      TMPDIR: /srv/living-factory/receipts
+      FACTORY_REPO: /srv/living-factory/repo
+      FACTORY_CODEX_BIN: /opt/factory/ops/cloud/run-codex.sh
+      FACTORY_DATABASE_URL_FILE: /run/secrets/database_url
+      FACTORY_CORE_TOKEN_FILE: /run/secrets/core_token
+      FACTORY_EXAM_TOKEN_FILE: /run/secrets/exam_token
+      GITHUB_REPOSITORY: ${GITHUB_REPOSITORY:?}
+      GITHUB_REPO_ID: ${GITHUB_REPO_ID:?}
+      EXAM_OPERATOR_ID: ${EXAM_OPERATOR_ID:?}
+      GITHUB_BOT_ID: ${GITHUB_BOT_ID:?}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:?}
+      GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:?}
+      GITHUB_PRIVATE_KEY_FILE: /run/secrets/github_app_key
+      EXAM_BASE_BRANCH: ${EXAM_BASE_BRANCH:?}
+    secrets: [database_url, core_token, exam_token, github_app_key]
+    stop_grace_period: 60s
+  model-egress:
+    <<: *limits
+    profiles: [runner]
+    image: living-factory-gateway:${LF_RELEASE:?}
+    command: [node, ops/cloud/model-egress.mjs]
+    networks: [model, relay_outbound]
+    secrets: [openai_key]
+networks:
+  control: {internal: true}
+  outbound: {}
+  relay_outbound: {}
+  model: {name: lf_model, internal: true}
+secrets:
+  core_token: {file: "${FACTORY_SECRETS_DIR:?}/core_token"}
+  exam_token: {file: "${FACTORY_SECRETS_DIR:?}/exam_token"}
+  oauth_secret: {file: "${FACTORY_SECRETS_DIR:?}/oauth_secret"}
+  github_app_key: {file: "${FACTORY_SECRETS_DIR:?}/github_app_key"}
+  database_url: {file: "${FACTORY_SECRETS_DIR:?}/database_url"}
+  openai_key: {file: "${FACTORY_SECRETS_DIR:?}/openai_key"}

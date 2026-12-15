@@ -3,6 +3,9 @@ test("live work waits for approval, can be cancelled and stays separate from Dem
   page,
 }) => {
   await page.goto("/");
+  await page.getByRole("button", { name: "Demo mode", exact: true }).click();
+  await expect(page.locator(".world-foot")).toContainText("Runner ready");
+  await page.getByRole("button", { name: "Live mode", exact: true }).click();
   await page.getByRole("button", { name: "New task", exact: true }).click();
   await page.getByLabel("Execution mode").selectOption("live");
   await page.getByLabel("Task title").fill("Browser approval check");

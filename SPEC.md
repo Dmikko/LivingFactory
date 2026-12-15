@@ -1,4 +1,6 @@
-# Living Factory milestone one
+# Living Factory acceptance specification
+
+## Milestone one
 
 Build a locally runnable control room for a simulated AI software factory. Four individually selectable floating islands represent planning, development, quality and operations. Each has a distinct building and resident agent. Local users can inspect an island’s team and tasks, an agent’s current activity and recent events, and a task’s progress and history.
 
@@ -18,3 +20,10 @@ Run type checking, lint, tests, build and E2E from the root. Exercise changed co
 ## Milestone two
 
 A user can submit a Live coding scope, approve an exact run, watch actual App Server events, cancel work and review the outcome in the Hub. A run uses an isolated worktree at the approved commit. The runner records real test receipts and changed paths. SQLite preserves approvals, agent transitions and history across a restart. Demo remains independently usable. Verify the complete flow in a real browser with a separately approved local task.
+
+## Protected staging and exam acceptance
+
+- The operator signs in through GitHub and can use Demo, view historical revisions and receive Live SSE with cursor recovery. Gateway rejects anonymous Factory access. Core restores state and history from PostgreSQL after restart.
+- The owner submits an Issue, reviews the validated specification and gives explicit approval for that revision. The automated path binds that decision to one eligible execution at a pinned base, with file scope, a test and an absolute deadline.
+- Before automated PR publication, the runner independently verifies the changed files and tests. Core validates and retains the receipt and exact commit. Repeated polls or a restart preserve execution and PR identity. Only the operator can approve a new attempt or merge the verified PR.
+- Exam submission requires at least five actual task Issue/PR pairs, the architecture, specification template, refinement prompt and a report of at most five pages. [Evidence and remaining acceptance checks](docs/cloud-exam.md)

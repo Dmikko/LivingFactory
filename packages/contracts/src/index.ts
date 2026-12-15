@@ -134,7 +134,82 @@ export interface ReviewHistory {
     detail: string;
   }[];
 }
+const scalar = z.union([
+  z.string().max(250),
+  z.number().finite(),
+  z.boolean(),
+  z.null(),
+]);
+const description = z.string().trim().min(1).max(400);
+export const criterionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("human"), description }).strict(),
+  z
+    .object({
+      kind: z.literal("example"),
+      description,
+      module: z
+        .string()
+        .max(180)
+        .regex(/^(?:[A-Za-z0-9_-]+\/)*[\w-]+\.mjs$/),
+      name: z
+        .string()
+        .max(80)
+        .regex(/^[A-Za-z_$][\w$]*$/),
+      input: scalar,
+      expected: scalar,
+    })
+    .strict(),
+]);
+export const feedbackInput = z
+  .object({
+    revision: z.string().regex(/^[a-f0-9]{64}$/),
+    feedback: z.string().trim().min(1).max(1600),
+    criteria: z.array(criterionSchema).min(1).max(4),
+  })
+  .strict();
+export type Criterion = z.infer<typeof criterionSchema>;
+export type Feedback = z.infer<typeof feedbackInput>;
+export interface RevisionEntry {
+  revision: string;
+  runId: string;
+  parent: string | null;
+  commit: string;
+  created: string;
+}
+export interface RemoteRun {
+  exam?: {
+    issueId: string;
+    number: number;
+    approvalId: string;
+    taskId: string;
+    title: string;
+    instructions: string;
+    paths: string[];
+    testFile: string;
+    model: "gpt-6.2-sol";
+    tokens: number;
+  };
+  approval: string;
+  workflowId: number;
+  workflowSha: string;
+  deadline: number;
+  dispatchRequested?: boolean;
+  githubId?: number;
+  stopped?: "cancelled" | "timed_out";
+  revision?: string;
+  runnerSeconds?: number;
+  examReceiptSha256?: string;
+}
 export interface Execution {
+  remote?: RemoteRun;
+  examResult?: { kind: "done" | "question" | "stuck"; message: string };
+  revisionId?: string;
+  followUp?: Feedback & {
+    parentRunId: string;
+    sourceCommit: string;
+    depth: number;
+  };
+  criterionResults?: ("passed" | "failed" | "human")[];
   profile?: "local" | "small" | "architecture";
   budgetPolicy?: "warn" | "cancel";
   softPercent?: number;
@@ -183,7 +258,10 @@ export const liveInput = taskInput
       .optional(),
   })
   .strict();
+export * from "./goals.ts";
 export interface Task {
+  exam?: { issueId: string; number: number; approvalId: string; paths?: string[] };
+  goal?: { id: string; revision: string; key: string };
   execution?: {
     retryLimit?: number;
     instructions: string;
@@ -205,6 +283,7 @@ export interface Agent {
 }
 export interface FactoryState {
   mode: "demo" | "live";
+  runnerStatus?: "unavailable" | "ready" | "running" | "blocked";
   paused: boolean;
   runId: string;
   sequence: number;
@@ -230,10 +309,12 @@ export interface CodexAppServerAdapter {
       fields: Partial<
         Pick<
           Execution,
+          | "examResult"
           | "threadId"
           | "turnId"
           | "totalTokens"
           | "verification"
+          | "criterionResults"
           | "status"
           | "model"
           | "effort"

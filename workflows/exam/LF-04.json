@@ -1,0 +1,104 @@
+{
+  "name": "LF-04 Pull Request and QA Lifecycle",
+  "active": false,
+  "nodes": [
+    {
+      "id": "00000000-0055-4003-8000-000000000000",
+      "name": "Poll every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "00000000-0055-4003-8000-000000000001",
+      "name": "List eligible issues",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://core:8082/v1/candidates/qa",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Living Factory internal bearer"
+        }
+      }
+    },
+    {
+      "id": "00000000-0055-4003-8000-000000000002",
+      "name": "Synchronize pull request",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=http://core:8082/v1/issues/{{ $json.number }}/qa",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Living Factory internal bearer"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Poll every minute": {
+      "main": [
+        [
+          {
+            "node": "List eligible issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List eligible issues": {
+      "main": [
+        [
+          {
+            "node": "Synchronize pull request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 180,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  }
+}

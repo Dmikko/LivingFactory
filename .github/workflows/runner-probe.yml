@@ -1,0 +1,24 @@
+name: Offline runner proof
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/offline-runner-proof]
+    paths:
+      - .github/workflows/runner-probe.yml
+      - scripts/probe-ephemeral-runner.mjs
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build trusted probe images
+        run: |
+          docker build --target agent -f ops/cloud/Dockerfile -t living-factory-agent:5.5 .
+          docker build -f ops/verification.Dockerfile -t living-factory-verifier:m3 .
+      - name: Verify the offline command and its Git revision
+        run: node scripts/probe-ephemeral-runner.mjs

@@ -1,0 +1,36 @@
+name: lf-staging-db
+services:
+  db:
+    image: postgres@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    pull_policy: never
+    user: postgres
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 128
+    environment:
+      POSTGRES_INITDB_ARGS: --auth-local=peer --auth-host=scram-sha-256
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_bootstrap
+    secrets: [pg_bootstrap]
+    tmpfs:
+      - /tmp:rw,size=32m,mode=1777
+      - /var/run/postgresql:rw,size=4m,uid=70,gid=70,mode=3775
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "/var/run/postgresql", "-U", "postgres"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: json-file
+      options: {max-size: "4m", max-file: "2"}
+volumes:
+  pgdata: {}
+networks:
+  private: {internal: true}
+secrets:
+  pg_bootstrap: {file: ./secrets/pg_bootstrap}

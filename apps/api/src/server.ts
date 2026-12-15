@@ -1,20 +1,34 @@
+import { sameSecret } from "./gateway.ts";
+import { serviceLogger } from "./cloud-config.ts";
+import { Goals } from "./goals.ts";
+import { goalInput } from "@factory/contracts";
 import Fastify from "fastify";
 import { Reviews } from "./reviews.ts";
+import { retainRevision, revisionList } from "./revision.ts";
 import { ReviewError } from "./revision.ts";
 import { z } from "zod";
-import { liveInput, taskInput } from "@factory/contracts";
+import { feedbackInput, liveInput, taskInput } from "@factory/contracts";
 import { CapacityError, Factory } from "./factory.ts";
 
-import { Conflict, LiveFactory } from "./live.ts";
+import { Conflict, LiveFactory, runnerUnavailable } from "./live.ts";
 import type { Ledger } from "./ledger.ts";
 export function api(
   factory = new Factory(),
   interval = 6500,
   durable?: { live: LiveFactory; ledger: Ledger },
+  privateToken?: string,
 ) {
-  const app = Fastify({ bodyLimit: 4096 });
+  const app = Fastify({
+    bodyLimit: 4096,
+    logger: privateToken ? serviceLogger : false,
+  });
   app.addHook("onRequest", async (req, reply) => {
-    if (
+    if (privateToken) {
+      if (
+        !sameSecret(req.headers.authorization ?? "", "Bearer " + privateToken)
+      )
+        return reply.code(401).send();
+    } else if (
       !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(req.headers.host ?? "")
     )
       return reply.code(403).send({ error: "Local access only." });
@@ -30,7 +44,8 @@ export function api(
     if (
       req.method === "POST" &&
       req.headers.origin &&
-      req.headers.origin !== "http://" + req.headers.host
+      req.headers.origin !==
+        (privateToken ? "http://localhost" : "http://" + req.headers.host)
     ) {
       return reply.code(403).send({
         error: "Open the factory in its local workspace to send commands.",
@@ -38,6 +53,10 @@ export function api(
     }
   });
   app.get("/api/health", async () => ({ ok: true, mode: "demo" }));
+  app.get("/api/ready", async () => {
+    durable?.ledger.db.prepare("SELECT 1 AS ok").get();
+    return { ready: true };
+  });
   app.get("/api/state", async () => factory.state);
   app.post("/api/tasks", async (req, reply) => {
     const input = taskInput.safeParse(req.body);
@@ -136,21 +155,75 @@ export function api(
     });
   subscribe("/api/events", factory);
   let reviews: Reviews | undefined;
+  let goals: Goals | undefined;
   if (durable) {
     const { live, ledger } = durable;
     const review = new Reviews(ledger, live.repo);
     reviews = review;
+    const scheduler = new Goals(ledger, live);
+    goals = scheduler;
+    scheduler.start();
+    const managed = (id: string) => {
+      const task = live.state.tasks.find((t) => t.id === id);
+      if (task?.exam)
+        throw new Conflict("GitHub approval controls this exam task.");
+      if (task?.goal)
+        throw new Conflict(
+          "This task is authorized through its goal. Use the goal controls.",
+        );
+    };
+    app.get("/api/live/goals", async () => scheduler.list());
+    app.post("/api/live/goals", { bodyLimit: 8192 }, async (req, reply) => {
+      const input = goalInput.safeParse(req.body);
+      if (!input.success)
+        return reply.code(400).send({
+          error:
+            "Enter the objective, scope, exact allowed paths, acceptance criteria and valid budgets.",
+        });
+      return reply.code(201).send(await scheduler.create(input.data));
+    });
+    app.get<{ Params: { id: string } }>(
+      "/api/live/goals/:id/diff",
+      async (req) => scheduler.diff(req.params.id),
+    );
+    app.post<{ Params: { id: string; action: string } }>(
+      "/api/live/goals/:id/:action",
+      async (req, reply) => {
+        const input = z
+          .object({
+            revision: z.string().max(64),
+            feedback: z.string().max(600).optional(),
+          })
+          .strict()
+          .safeParse(req.body);
+        if (!input.success)
+          return reply
+            .code(400)
+            .send({ error: "Select the exact plan revision." });
+        return scheduler.command(
+          req.params.id,
+          req.params.action,
+          input.data.revision,
+          input.data.feedback,
+        );
+      },
+    );
+
     const endpoint = "/api/live/tasks/:id/runs/:runId/review";
     const lookup = (params: { id: string; runId: string }) => {
       const run = live.state.tasks
         .find((t) => t.id === params.id)
         ?.execution?.runs.find((r) => r.id === params.runId);
-      if (!run || run.status !== "completed")
+      if (
+        !run ||
+        (run.status !== "completed" &&
+          !(run.status === "failed" && run.revisionId))
+      )
         throw new ReviewError("Completed Live run required.");
       return run;
     };
     app.setErrorHandler((e, _, reply) => {
-      if (e instanceof ReviewError)
+      if (e instanceof ReviewError || e instanceof Conflict)
         return reply.code(409).send({ error: e.message });
       return reply
         .code(
@@ -166,12 +239,78 @@ export function api(
     type Params = { id: string; runId: string };
     app.get<{ Params: Params; Querystring: { current?: string } }>(
       endpoint,
-      async (req) => review.open(lookup(req.params), req.query.current === "1"),
+      async (req) => {
+        const run = lookup(req.params),
+          s = await review.open(run, req.query.current === "1");
+        if (
+          live.executionAvailable &&
+          s.eligible &&
+          (!run.revisionId || s.tree === (await review.open(run, false)).tree)
+        )
+          await retainRevision(ledger, live.repo, req.params.id, run, s);
+        return s;
+      },
     );
     app.get<{ Params: Params }>(endpoint + "/history", async (req) =>
       review.history(lookup(req.params).id),
     );
+    app.post<{ Params: Params }>(
+      endpoint + "/feedback",
+      { bodyLimit: 32768 },
+      async (req, reply) => {
+        managed(req.params.id);
+        const input = feedbackInput.safeParse(req.body);
+        if (!input.success)
+          return reply
+            .code(400)
+            .send({ error: "Enter feedback and valid acceptance criteria." });
+        const run = lookup(req.params);
+        const retained = ledger.db
+          .prepare(
+            "SELECT snapshot FROM revisions WHERE revision=? AND task_id=? AND run_id=?",
+          )
+          .get(input.data.revision, req.params.id, run.id);
+        const s = retained
+          ? (JSON.parse(
+              String(retained.snapshot),
+            ) as import("@factory/contracts").ReviewSnapshot)
+          : await review.open(run, false);
+        if (s.revision !== input.data.revision || !s.eligible)
+          throw new ReviewError(
+            "The feedback revision is stale or incomplete.",
+          );
+        const commit = await retainRevision(
+          ledger,
+          live.repo,
+          req.params.id,
+          run,
+          s,
+        );
+        review.canRequest(run);
+        return live.followUp(req.params.id, run, input.data, commit);
+      },
+    );
+    app.get<{ Params: { id: string } }>(
+      "/api/live/tasks/:id/revisions",
+      (req) => Promise.resolve(revisionList(ledger, req.params.id)),
+    );
+    app.get<{
+      Params: { id: string };
+      Querystring: { from: string; to: string };
+    }>("/api/live/tasks/:id/revisions/compare", async (req, reply) => {
+      const query = z
+        .object({
+          from: z.string().regex(/^[a-f0-9]{64}$/),
+          to: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .strict()
+        .safeParse(req.query);
+      if (!query.success)
+        return reply.code(400).send({ error: "Select two revision IDs." });
+      return review.compare(req.params.id, query.data.from, query.data.to);
+    });
     app.post<{ Params: Params }>(endpoint, async (req, reply) => {
+      managed(req.params.id);
       const body = z
         .object({
           revision: z.string().regex(/^[0-9a-f]{64}$/),
@@ -190,6 +329,13 @@ export function api(
           .send({ error: "Choose a decision and a reviewed revision." });
       const run = lookup(req.params),
         { action, revision } = body.data;
+      if (action === "integrate" && !live.executionAvailable)
+        throw new Conflict(runnerUnavailable);
+      if (action === "changes_requested")
+        return reply.code(400).send({
+          error:
+            "Submit feedback and acceptance criteria through the feedback editor.",
+        });
       return action === "integrate"
         ? review.integrate(run, revision)
         : review.decide(run, revision, action);
@@ -221,6 +367,9 @@ export function api(
       async (req, reply) => {
         const { id, action } = req.params;
         try {
+          const task = live.state.tasks.find((t) => t.id === id);
+          if (action !== "cancel" || (task?.exam && !task.execution?.runs.at(-1)?.remote?.exam))
+            managed(id);
           if (action === "approve") {
             const data = z.object({ runId: z.uuid() }).safeParse(req.body);
             if (!data.success)
@@ -258,6 +407,7 @@ export function api(
   app.addHook("preClose", async () => {
     clearInterval(timer);
     for (const stream of streams) stream.end();
+    await goals?.close();
     await durable?.live.close();
     await reviews?.close();
     durable?.ledger.db.close();

@@ -1,3 +1,4 @@
+import { apiFetch, apiUrl } from "./network";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
@@ -32,7 +33,8 @@ import { ExecutionDetails } from "./ExecutionDetails";
 import World from "./World";
 import { EventGlyph, eventText, IslandIcon, time } from "./ui";
 
-type Page = "Overview" | "Tasks" | "Approvals";
+import { GoalView } from "./GoalView";
+type Page = "Overview" | "Tasks" | "Approvals" | "Goals";
 type Inspector =
   | { kind: "island" | "agent"; id: IslandId }
   | { kind: "task"; id: string }
@@ -182,7 +184,7 @@ function TaskHistory({
   const endpoint = "/api/" + state.mode + "/tasks/" + task.id + "/history";
   useEffect(() => {
     const ctl = new AbortController();
-    fetch(endpoint, { signal: ctl.signal })
+    apiFetch(endpoint, { signal: ctl.signal })
       .then(async (r) => {
         if (!r.ok) throw new Error();
         const rows: FactoryEvent[] = await r.json();
@@ -205,7 +207,7 @@ function TaskHistory({
   ].sort((a, b) => b.sequence - a.sequence);
   async function older() {
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         endpoint + "?before=" + rows.at(-1)?.sequence,
       );
       if (!response.ok) throw new Error();
@@ -250,7 +252,8 @@ export default function App() {
     setOnline(false);
     setState(null);
     const stream = new EventSource(
-      mode === "live" ? "/api/live/events" : "/api/events",
+      apiUrl(mode === "live" ? "/api/live/events" : "/api/events"),
+      { withCredentials: true },
     );
     stream.addEventListener("snapshot", (ev) => {
       setState(JSON.parse(ev.data));
@@ -271,7 +274,7 @@ export default function App() {
     setBusy(true);
     setError("");
     try {
-      const r = await fetch(
+      const r = await apiFetch(
         (target === "live" ? "/api/live/" : "/api/") + path,
         {
           method: "POST",
@@ -317,7 +320,7 @@ export default function App() {
     }
   }
   const tasks = state?.tasks.toReversed() ?? [],
-    pending = tasks.filter((t) => t.status === "blocked"),
+    pending = tasks.filter((t) => t.status === "blocked" && !t.goal),
     events = state?.events.toReversed() ?? [];
   const task =
     inspect?.kind === "task"
@@ -344,6 +347,7 @@ export default function App() {
   );
   const disabled = busy || !online;
   const icons = {
+    Goals: ListTodo,
     Overview: MapIcon,
     Tasks: ListTodo,
     Approvals: GitPullRequest,
@@ -362,7 +366,11 @@ export default function App() {
           </a>
           <span className="nav-divider" />
           <nav>
-            {(["Overview", "Tasks", "Approvals"] as const).map((p) => {
+            {(
+              (mode === "live"
+                ? ["Overview", "Tasks", "Approvals", "Goals"]
+                : ["Overview", "Tasks", "Approvals"]) as Page[]
+            ).map((p) => {
               const Icon = icons[p];
               return (
                 <button
@@ -384,6 +392,7 @@ export default function App() {
             title="Switch execution mode"
             onClick={() => {
               show(null);
+              if (page === "Goals") setPage("Overview");
               setMode(mode === "demo" ? "live" : "demo");
             }}
           >
@@ -403,16 +412,20 @@ export default function App() {
                 ? "Factory overview"
                 : page === "Tasks"
                   ? "Task board"
-                  : "Approvals"}
+                  : page === "Goals"
+                    ? "Development goals"
+                    : "Approvals"}
             </h1>
             <p>
               {page === "Overview"
                 ? "A live view of your islands, agents, and work in motion."
                 : page === "Tasks"
                   ? "Follow each task from its first brief to release."
-                  : mode === "demo"
-                    ? "Review the simulated releases waiting for your decision."
-                    : "Review the coding scope before approving a live run."}
+                  : page === "Goals"
+                    ? "Plan, authorize and review dependent local coding tasks."
+                    : mode === "demo"
+                      ? "Review the simulated releases waiting for your decision."
+                      : "Review the coding scope before approving a live run."}
             </p>
           </div>
           <div className="actions">
@@ -519,6 +532,9 @@ export default function App() {
                   />
                 </section>
               </>
+            )}
+            {page === "Goals" && mode === "live" && (
+              <GoalView openTask={(id) => show({ kind: "task", id })} />
             )}
             {page === "Tasks" && (
               <section className="panel queue">

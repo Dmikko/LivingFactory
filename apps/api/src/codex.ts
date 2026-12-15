@@ -1,3 +1,4 @@
+import { exampleCommand, examplePassed } from "./criteria.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { resolve, dirname, join } from "node:path";
@@ -8,8 +9,39 @@ import type {
   EventSink,
   Execution,
   Task,
+  Usage,
 } from "@factory/contracts";
 
+const textField = { type: "string" };
+const strings = { type: "array", items: textField };
+const fields = {
+  key: textField,
+  title: textField,
+  deliverable: textField,
+  verification: textField,
+  testFile: textField,
+  paths: strings,
+  dependencies: strings,
+  complexity: { type: "string", enum: ["small", "complex"] },
+};
+const plannerSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["risk", "riskReason", "tasks"],
+  properties: {
+    risk: { type: "string", enum: ["ordinary", "escalate"] },
+    riskReason: textField,
+    tasks: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: Object.keys(fields),
+        properties: fields,
+      },
+    },
+  },
+};
 const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
 const object = z.record(z.string(), z.unknown());
 const envelope = z.object({
@@ -62,6 +94,41 @@ function executable() {
 // stay outside the Hub event stream, including on protocol failures.
 export class LocalCodex implements CodexAppServerAdapter {
   readonly mode = "live" as const;
+  private readonly hostedExam?: { model: string; binary: string; onPhase?: (phase: string) => void };
+  constructor(hostedExam?: { model: string; binary: string; onPhase?: (phase: string) => void }) {
+    this.hostedExam = hostedExam;
+  }
+  async plan(
+    id: string,
+    brief: string,
+    cwd: string,
+    signal: AbortSignal,
+    update: (usage: Usage) => void,
+  ) {
+    const run: Execution = {
+      id,
+      status: "starting",
+      requested: new Date().toISOString(),
+      base: "",
+      files: [],
+      profile: "local",
+    };
+    const scope = {
+      id,
+      title: "Plan the bounded development goal",
+      execution: { instructions: brief, runs: [run] },
+    };
+    const output = await this.session(
+      scope,
+      cwd,
+      { emit: () => {} },
+      signal,
+      update,
+      true,
+    );
+    if (!output) throw Error("Codex returned no structured plan.");
+    return JSON.parse(output) as unknown;
+  }
   async run(
     task: Task,
     cwd: string,
@@ -69,15 +136,34 @@ export class LocalCodex implements CodexAppServerAdapter {
     signal: AbortSignal,
     update: Update,
   ) {
+    await this.session(task, cwd, sink, signal, update, false);
+  }
+  async probeHostedStartup(task: Task, cwd: string, signal: AbortSignal) {
+    if (!this.hostedExam) throw new Error("Hosted Codex configuration is required.");
+    await this.session(task, cwd, { emit() {} }, signal, () => {}, false, true);
+  }
+  private async session(
+    task: Pick<Task, "id" | "title" | "execution" | "exam">,
+    cwd: string,
+    sink: EventSink,
+    signal: AbortSignal,
+    update: Update,
+    planning: boolean,
+    startupOnly = false,
+  ) {
     signal.throwIfAborted();
     const run = task.execution!.runs.at(-1)!;
-    const model =
+    const parent = task.execution!.runs.find(
+      (r) => r.id === run.followUp?.parentRunId,
+    );
+    const model = this.hostedExam?.model ?? (
       run.profile === "architecture"
         ? "gpt-6.2-astra"
         : run.profile === "small"
           ? "gpt-6.2-sol"
-          : undefined;
+          : undefined);
     const effort = run.profile === "architecture" ? "high" : "low";
+    let planText = "";
     const calls = new Set<string>(),
       failures = new Set<string>();
     let retries = 0;
@@ -108,10 +194,12 @@ export class LocalCodex implements CodexAppServerAdapter {
       "-c",
       "features.code_mode_host=true",
       "-c",
-      "mcp_servers.node_repl.enabled=false",
-      "-c",
       "model_reasoning_effort=" + JSON.stringify(effort),
     ];
+    // The isolated hosted home has no registered node_repl transport. Adding
+    // a bare enabled flag creates an invalid MCP server in that configuration.
+    if (!this.hostedExam)
+      options.push("-c", "mcp_servers.node_repl.enabled=false");
     if (process.platform === "win32")
       options.push(
         "-c",
@@ -119,7 +207,10 @@ export class LocalCodex implements CodexAppServerAdapter {
           ? 'windows.sandbox="elevated"'
           : 'windows.sandbox="mxc"',
       );
-    const child = spawn(executable(), options, {
+    const binary = this.hostedExam?.binary ?? executable();
+    const node = this.hostedExam ? "/usr/local/bin/node" : process.execPath;
+    this.hostedExam?.onPhase?.("codex-spawn");
+    const child = spawn(binary, options, {
       cwd,
       stdio: "pipe",
       windowsHide: true,
@@ -173,11 +264,11 @@ export class LocalCodex implements CodexAppServerAdapter {
     child.stderr.resume();
     child.on("exit", (code) =>
       fail(
-        new Error(
+        Object.assign(new Error(
           "Codex App Server exited (code " +
             String(code) +
             "). Check the local Codex installation and configuration.",
-        ),
+        ), { code: "CODEX_PROCESS_EXIT" }),
       ),
     );
     signal.addEventListener("abort", abort, { once: true });
@@ -191,6 +282,7 @@ export class LocalCodex implements CodexAppServerAdapter {
       params: unknown,
       schema: z.ZodType<T>,
     ) => {
+      this.hostedExam?.onPhase?.("codex-" + method.replace("/", "-"));
       if (closed) throw new Error("Codex connection closed.");
       const id = ++next,
         waiter = Promise.withResolvers<unknown>();
@@ -268,6 +360,15 @@ export class LocalCodex implements CodexAppServerAdapter {
           msg.method === "item/started" ||
           msg.method === "item/completed"
         ) {
+          if ((planning || task.exam) && msg.method === "item/completed") {
+            const final = z
+              .object({
+                type: z.literal("agentMessage"),
+                text: z.string().max(24000),
+              })
+              .safeParse(p.item);
+            if (final.success) planText = final.data.text;
+          }
           const item = tool.parse(p.item),
             name = names[item.type];
           if (
@@ -364,19 +465,28 @@ export class LocalCodex implements CodexAppServerAdapter {
           for (const name of Object.keys(entries.data))
             config[group + "." + name + ".enabled"] = false;
       }
-      const policy = {
-        type: "workspaceWrite",
-        writableRoots: [cwd],
-        networkAccess: false,
-        excludeTmpdirEnvVar: true,
-        excludeSlashTmp: true,
-      };
+      // The immutable cloud wrapper starts an unprivileged container for each session.
+      // Codex's externalSandbox delegates filesystem and network isolation to it.
+      const containerized =
+        process.platform === "linux" &&
+        (this.hostedExam || binary === "/opt/factory/ops/cloud/run-codex.sh");
+      const policy = containerized
+        ? { type: "externalSandbox", networkAccess: "restricted" }
+        : planning
+          ? { type: "readOnly", networkAccess: false }
+          : {
+              type: "workspaceWrite",
+              writableRoots: [cwd],
+              networkAccess: false,
+              excludeTmpdirEnvVar: true,
+              excludeSlashTmp: true,
+            };
       const probe = await rpc(
         "command/exec",
         {
           cwd,
           sandboxPolicy: policy,
-          command: [process.execPath, "--version"],
+          command: [node, "--version"],
           timeoutMs: 10000,
         },
         z.object({ exitCode: z.number() }),
@@ -390,22 +500,29 @@ export class LocalCodex implements CodexAppServerAdapter {
         {
           cwd,
           approvalPolicy: "never",
-          sandbox: "workspace-write",
+          sandbox: planning ? "read-only" : "workspace-write",
           ...(model ? { model } : {}),
           config,
-          developerInstructions:
-            "Implement the approved local task in this worktree. Use only local file and command tools. Do not merge, deploy, commit, install dependencies or access remote services.",
+          developerInstructions: planning
+            ? "Design a small dependency graph using only the provided scope. Return the requested structured plan immediately. Do not use tools or inspect files."
+            : "Implement the approved local task in this worktree. Use only local file and command tools. Do not merge, deploy, commit, install dependencies or access remote services.",
         },
         z.object({
           thread: z.object({ id: identifier }),
           model: z.string().optional(),
           cwd: z.string(),
           approvalPolicy: z.literal("never"),
-          sandbox: z.object({
-            type: z.literal("workspaceWrite"),
-            networkAccess: z.literal(false),
-            writableRoots: z.array(z.string()),
-          }),
+          sandbox: planning
+            ? z.object({
+                type: z.literal("readOnly"),
+                networkAccess: z.literal(false).optional(),
+                writableRoots: z.array(z.string()).default([]),
+              })
+            : z.object({
+                type: z.literal("workspaceWrite"),
+                networkAccess: z.literal(false),
+                writableRoots: z.array(z.string()),
+              }),
         }),
       );
       if (
@@ -447,6 +564,7 @@ export class LocalCodex implements CodexAppServerAdapter {
         throw new Error(
           "The execution thread has external MCP servers enabled. Disable their registration for this runner before starting a turn.",
         );
+      if (startupOnly) return;
       const turn = await rpc(
         "turn/start",
         {
@@ -454,11 +572,51 @@ export class LocalCodex implements CodexAppServerAdapter {
           cwd,
           approvalPolicy: "never",
           sandboxPolicy: policy,
+          ...(planning
+            ? { outputSchema: plannerSchema }
+            : task.exam
+              ? {
+                  outputSchema: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["kind", "message"],
+                    properties: {
+                      kind: {
+                        type: "string",
+                        enum: ["done", "question", "stuck"],
+                      },
+                      message: { type: "string" },
+                    },
+                  },
+                }
+              : {}),
           effort,
           input: [
             {
               type: "text",
-              text: task.title + "\n\n" + task.execution!.instructions,
+              text: [
+                task.title,
+                task.execution!.instructions,
+                ...(run.followUp
+                  ? [
+                      "The workspace starts at the previous revision " +
+                        run.followUp.revision +
+                        ". Retain its working behavior.",
+                      "Requested modifications: " + run.followUp.feedback,
+                      "Acceptance criteria: " +
+                        JSON.stringify(run.followUp.criteria),
+                      "Previous verification: " +
+                        JSON.stringify(parent?.verification ?? null),
+                      "Previous failure: " + (parent?.error ?? "None recorded"),
+                      "Previous failed criteria: " +
+                        JSON.stringify(
+                          parent?.followUp?.criteria.filter(
+                            (_, i) => parent.criterionResults?.[i] === "failed",
+                          ) ?? [],
+                        ),
+                    ]
+                  : []),
+              ].join("\n\n"),
             },
           ],
         },
@@ -469,6 +627,22 @@ export class LocalCodex implements CodexAppServerAdapter {
       activity("Codex turn started");
       await finished.promise;
       signal.throwIfAborted();
+      if (planning) return planText;
+      if (task.exam) {
+        const outcome = z
+          .object({
+            kind: z.enum(["done", "question", "stuck"]),
+            message: z.string().min(1).max(1600),
+          })
+          .parse(JSON.parse(planText));
+        update({ examResult: outcome });
+        if (outcome.kind !== "done")
+          throw Error(
+            outcome.kind === "question"
+              ? "Exam agent is waiting for an operator answer."
+              : "Exam agent is stuck.",
+          );
+      }
       if (task.execution?.testFile) {
         update({ status: "verifying" });
         sink.emit(task.id, {
@@ -481,7 +655,7 @@ export class LocalCodex implements CodexAppServerAdapter {
           {
             cwd,
             sandboxPolicy: policy,
-            command: [process.execPath, "--test", "--test-reporter=tap", file],
+            command: [node, "--test", "--test-reporter=tap", file],
             timeoutMs: 60000,
             outputBytesCap: 32768,
           },
@@ -515,6 +689,36 @@ export class LocalCodex implements CodexAppServerAdapter {
           type: "test.passed",
           payload: { agentId: "quality" },
         });
+      }
+      if (run.followUp) {
+        const results: NonNullable<Execution["criterionResults"]> = [];
+        for (const criterion of run.followUp.criteria) {
+          signal.throwIfAborted();
+          if (criterion.kind === "human") results.push("human");
+          else {
+            const receipt = await rpc(
+              "command/exec",
+              {
+                cwd,
+                sandboxPolicy: policy,
+                command: [process.execPath, ...exampleCommand(criterion)],
+                timeoutMs: 15000,
+                outputBytesCap: 4096,
+              },
+              z.object({ exitCode: z.number(), stdout: z.string() }),
+            );
+            results.push(
+              receipt.exitCode === 0 && examplePassed(receipt.stdout)
+                ? "passed"
+                : "failed",
+            );
+          }
+          update({ criterionResults: [...results] });
+        }
+        if (results.includes("failed"))
+          throw new Error(
+            "An operator acceptance example failed. Inspect its expected value in the revision details.",
+          );
       }
     } finally {
       signal.removeEventListener("abort", abort);
