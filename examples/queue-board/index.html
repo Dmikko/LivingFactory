@@ -29,16 +29,17 @@
     const finish = document.querySelector("#finish");
 
     function renderQueue() {
-      const tasks = queue.tasks;
+      const entries = queue.entries;
       const items = document.createDocumentFragment();
-      for (const task of tasks) {
+      for (const { title, position, status } of entries) {
         const item = document.createElement("li");
-        item.textContent = task;
+        item.value = position;
+        item.textContent = `${title} — ${status}`;
         items.append(item);
       }
       list.replaceChildren(items);
-      output.textContent = queueText(tasks.length);
-      finish.disabled = tasks.length === 0;
+      output.textContent = queueText(entries.length);
+      finish.disabled = entries.length === 0;
     }
 
     form.addEventListener("submit", (event) => {
