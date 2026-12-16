@@ -35,12 +35,19 @@ const remote = process.env.FACTORY_ACTIONS_TAG
   ? new ActionsExecution(actions(false), examActions ? actions(true) : undefined)
   : undefined;
 const live = new LiveFactory(ledger, required("FACTORY_REPO"), undefined, undefined, false, remote);
-const hub = api(ledger.demo(), 6500, { ledger, live }, token);
+const probe = process.env.FACTORY_RUNNER_PROBE === "1";
+const local = process.env.FACTORY_LOCAL_EXECUTION === "1";
+if (probe && local) throw Error("Choose either probe or execution.");
+if ((probe || local) && (examActions || refinementMode !== "feedback"))
+  throw Error("Local jobs require feedback mode and disabled exam Actions.");
+const verifierSocket = local ? required("FACTORY_VERIFIER_SOCKET") : undefined;
+const runnerToken = probe || local ? secret("FACTORY_RUNNER_TOKEN") : undefined;
+const hub = api(ledger.demo(), 6500, { ledger, live }, token, runnerToken, local);
 if (refinementMode) {
   if (!["fixture", "once", "feedback", "manual"].includes(refinementMode))
     throw Error("Invalid staging refinement mode.");
   const automation = secret("FACTORY_EXAM_TOKEN");
-  if (sameSecret(token, automation))
+  if (sameSecret(token, automation) || (runnerToken && sameSecret(runnerToken, automation)))
     throw Error("Distinct staging credentials required.");
   const exam = new Exam(
     ledger,
@@ -55,11 +62,12 @@ if (refinementMode) {
       installation: required("GITHUB_INSTALLATION_ID"),
       pem: secret("GITHUB_PRIVATE_KEY"),
       intakeOnly: true,
-      stagingDispatch: examActions,
+      stagingDispatch: examActions || probe || local,
       stagingManual: examManual,
     }),
     undefined,
     refinementMode,
+    verifierSocket,
   );
   const { address } = await lookup("lf-staging-refinement-core", { family: 4 });
   if (!Object.values(networkInterfaces()).flat().some((ip) => ip.address === address && !ip.internal))
@@ -77,7 +85,7 @@ if (refinementMode) {
     }
   }
   const internal = stagingRefinement(
-    exam, issue, automation, examManual ? "manual" : examActions,
+    exam, issue, automation, examManual ? "manual" : examActions || probe || local,
   );
   hub.addHook("preClose", () => internal.close());
   await internal.listen({ host: address, port: 8082 });

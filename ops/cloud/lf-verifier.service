@@ -1,0 +1,20 @@
+[Unit]
+Description=Living Factory isolated Oracle verifier
+After=network.target
+
+[Service]
+User=lf-verifier
+Group=lf-verifier-client
+WorkingDirectory=/home/lf-verifier/m33-src
+RuntimeDirectory=lf-verifier
+RuntimeDirectoryMode=0750
+UMask=0077
+Environment=FACTORY_VERIFIER_SOCKET=/run/lf-verifier/verify.sock
+Environment=HOME=/home/lf-verifier
+ExecStart=/home/lf-verifier/runtime/node scripts/oracle-verifier.mjs
+NoNewPrivileges=yes
+PrivateTmp=no
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

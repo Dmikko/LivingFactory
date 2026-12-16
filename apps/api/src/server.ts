@@ -1,3 +1,6 @@
+import {
+  claimRequest, claimResponse, reservation, heartbeatResponse, runnerResult, resultResponse,
+} from "@factory/contracts";
 import { sameSecret } from "./gateway.ts";
 import { serviceLogger } from "./cloud-config.ts";
 import { Goals } from "./goals.ts";
@@ -17,12 +20,54 @@ export function api(
   interval = 6500,
   durable?: { live: LiveFactory; ledger: Ledger },
   privateToken?: string,
+  runnerToken?: string,
+  execution = false,
 ) {
   const app = Fastify({
     bodyLimit: 4096,
     logger: privateToken ? serviceLogger : false,
   });
+  if (runnerToken !== undefined) {
+    if (!durable || !/^[A-Za-z0-9_-]{32,128}$/.test(runnerToken) ||
+        sameSecret(runnerToken, privateToken ?? ""))
+      throw Error("A separate runner credential and durable Core are required.");
+    const { live } = durable;
+    live.probesEnabled = !execution;
+    live.localEnabled = execution;
+    app.post("/api/runner/claim", async (req, reply) => {
+      if (!claimRequest.safeParse(req.body).success) return reply.code(400).send();
+      try {
+        return claimResponse.parse(live.claimProbe(claimRequest.parse(req.body).kind));
+      } catch (error) {
+        if (error instanceof Conflict) return reply.code(409).send();
+        throw error;
+      }
+    });
+    app.post("/api/runner/heartbeat", async (req, reply) => {
+      const input = reservation.safeParse(req.body);
+      if (!input.success) return reply.code(400).send();
+      return heartbeatResponse.parse(live.heartbeat(input.data));
+    });
+    app.post("/api/runner/result", { bodyLimit: 768 * 1024 }, async (req, reply) => {
+      const input = runnerResult.safeParse(req.body);
+      if (!input.success) return reply.code(400).send();
+      try {
+        if ("report" in input.data) await live.receiveLocal(input.data);
+        else live.receiveProbe(input.data);
+        return resultResponse.parse({ received: true });
+      } catch {
+        return reply.code(409).send({ error: "Local result rejected." });
+      }
+    });
+  }
   app.addHook("onRequest", async (req, reply) => {
+    if (req.routeOptions.url?.startsWith("/api/runner/")) {
+      reply.header("Cache-Control", "no-store");
+      if (!runnerToken || req.url !== req.routeOptions.url || req.method !== "POST" || req.headers.origin !== undefined ||
+          !sameSecret(req.headers.authorization ?? "", "Bearer " + runnerToken))
+        return reply.code(401).send();
+      return;
+    }
     if (privateToken) {
       if (
         !sameSecret(req.headers.authorization ?? "", "Bearer " + privateToken)
@@ -368,7 +413,7 @@ export function api(
         const { id, action } = req.params;
         try {
           const task = live.state.tasks.find((t) => t.id === id);
-          if (action !== "cancel" || (task?.exam && !task.execution?.runs.at(-1)?.remote?.exam))
+          if (action !== "cancel" || (task?.exam && !task.execution?.runs.at(-1)?.remote?.exam && !task.execution?.runs.at(-1)?.probe && !task.execution?.runs.at(-1)?.local))
             managed(id);
           if (action === "approve") {
             const data = z.object({ runId: z.uuid() }).safeParse(req.body);

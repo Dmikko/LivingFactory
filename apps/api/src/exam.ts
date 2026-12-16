@@ -5,6 +5,7 @@ import type { Issue, IssueEvent, Comment, GitHubExam } from "./github-exam.ts";
 import { Conflict, LiveFactory } from "./live.ts";
 import { Ledger } from "./ledger.ts";
 import { plumbing } from "./revision.ts";
+import { verifyViaOracle } from "./oracle-verification.ts";
 import { verifyIntegration, type Check } from "./verification.ts";
 import { examApproval, examFiles, examJob } from "./actions-exam.ts";
 
@@ -186,6 +187,7 @@ export class Exam {
   private gh: GitHubExam;
   private verify: typeof verifyIntegration;
   private readonly refinementMode?: RefinementMode;
+  private readonly oracleVerifierSocket?: string;
   private busy = false;
   private jobs = new Map<string, Promise<void>>();
   constructor(
@@ -194,12 +196,14 @@ export class Exam {
     gh: GitHubExam,
     verify = verifyIntegration,
     refinementMode?: RefinementMode,
+    oracleVerifierSocket?: string,
   ) {
     this.ledger = ledger;
     this.live = live;
     this.gh = gh;
     this.verify = verify;
     this.refinementMode = refinementMode;
+    this.oracleVerifierSocket = oracleVerifierSocket;
   }
   private load(i: Issue): Case {
     const row = this.ledger.db
@@ -663,7 +667,7 @@ export class Exam {
       approval = String(edge.id),
       manual = has("Manual");
     if (manual && a) throw new Conflict("An execution is already recorded for this issue.");
-    if (!manual && this.live.occupied) return { queued: true };
+    if (!manual && (this.live.occupied || (this.live.localEnabled && this.jobs.size))) return { queued: true };
     let attempt = a;
     if (!attempt || attempt.approval !== approval) {
       if (a && ["queued", "running", "verifying"].includes(a.status))
@@ -796,7 +800,7 @@ export class Exam {
         ) !== approval
       )
         throw new Conflict("Approval changed before dispatch.");
-      this.live.approve(task.id, run.id, Date.now() + 1800000);
+      this.live.approve(task.id, run.id, Date.now() + 1800000, fingerprint(attempt.spec));
     }
     attempt.runId = run.id;
     if (run.remote?.exam) attempt.remote = true;
@@ -903,17 +907,28 @@ export class Exam {
     if (!has("Building") && !has("Your QA")) return { skip: true };
     const run = a && this.live.state.tasks.find((t) => t.id === a.taskId)
       ?.execution?.runs.find((r) => r.id === a.runId);
-    const remote = a?.remote || Boolean(run?.remote?.exam);
+    // Apply the strict PR and owner gates to both distributed execution modes.
+    const remote = a?.remote || Boolean(run?.remote?.exam || run?.local);
     if (remote) {
       if (!a || !run || a.status !== "verified" || run.status !== "completed") return { skip: true };
-      const proof = await this.verifiedRemoteCandidate(c, a, run);
+      const proof = run.local
+        ? await this.localCandidate(c, a, run)
+        : await this.verifiedRemoteCandidate(c, a, run);
+      if (run.local) {
+        const spec = (await this.gh.comments(n)).findLast(comment =>
+          comment.user.id === this.gh.bot && comment.body.startsWith("<!-- lf:spec-"));
+        if (!c.refinement || c.refinement.issueHash !== fingerprint([i.title, i.body]) ||
+            spec?.body !== "<!-- lf:spec-" + c.refinement.stamp + " -->\n" + JSON.stringify(a.spec, null, 2) ||
+            !a.checks.length || a.checks.some(check => check.exit !== 0))
+          throw new Conflict("Local approval or verification changed.");
+      }
       if (a.head !== proof.head || a.revision !== proof.snapshot.revision)
-        throw new Conflict("The QA attempt does not match the retained Actions revision.");
+        throw new Conflict("The QA attempt does not match the retained verified revision.");
       const approval = (await this.gh.events(n))
         .findLast((event) => event.event === "labeled" && event.label?.name === "Approved");
       if (String(approval?.id) !== a.approval ||
         approval?.actor?.id !== this.gh.operator || approval.actor.type !== "User")
-        throw new Conflict("The verified Actions run lacks the latest human issue approval.");
+        throw new Conflict("The verified run lacks the latest human issue approval.");
     }
     const branch = "issue-" + n,
       prs = await this.gh.pages<PR>(
@@ -1040,7 +1055,7 @@ export class Exam {
         ")",
       "Implementation: " + publicNote(run?.examResult?.message ?? a.spec.what),
       "Independent verification at " + a.head,
-      ...(remote ? ["Actions run " + run.remote?.githubId] : []),
+      ...(run.local ? ["Local Codex runner · revision " + run.revisionId] : remote ? ["Actions run " + run.remote?.githubId] : []),
       ...a.checks.map((k) => "- " + k.name + " · exit " + k.exit),
       a.flagged
         ? "Flagged: existing tests or GitHub automation changed. Review before merging."
@@ -1053,6 +1068,8 @@ export class Exam {
     if (remote) {
       const approvedBase = c.attempts.find((attempt) => attempt.published)?.base ?? a.base;
       await this.gh.git(this.live.repo, ["fetch", "--no-tags", this.gh.remote, "refs/heads/" + this.gh.base]);
+      if (run.local && (await plumbing(this.live.repo, ["rev-parse", "FETCH_HEAD^{commit}"])).trim() !== approvedBase)
+        throw new Conflict("Base advanced. A new approved local revision is required.");
       try {
         await plumbing(this.live.repo, ["merge-base", "--is-ancestor", approvedBase, "FETCH_HEAD"]);
       } catch {
@@ -1101,6 +1118,35 @@ export class Exam {
     await this.label(i, "Building", "Your QA");
     return { pr: pr.number };
   }
+  private async localCandidate(c: Case, a: Attempt, run: Execution) {
+    const local = run.local;
+    const task = this.live.state.tasks.find(t => t.id === a.taskId);
+    if (!local?.receipt || !local.source || local.outcome !== "done" ||
+        run.remote || run.decision !== "approved" || run.status !== "completed" ||
+        run.id !== a.runId || !run.revisionId || run.base !== a.base ||
+        local.specHash !== fingerprint(a.spec) || run.examResult?.kind !== "done" ||
+        !task?.exam || task.exam.issueId !== c.id || task.exam.number !== c.number ||
+        task.exam.approvalId !== a.approval || fingerprint(task.exam.paths) !== fingerprint(a.spec.paths) ||
+        run.verification?.file !== a.spec.testFile || run.verification.exitCode !== 0 ||
+        run.verification.tests < 1 || run.verification.passed !== run.verification.tests)
+      throw new Conflict("Missing approved local result.");
+    const row = this.ledger.db.prepare(
+      "SELECT source_commit,snapshot FROM revisions WHERE task_id=? AND run_id=? AND revision=?",
+    ).get(a.taskId, run.id, run.revisionId);
+    const head = local.source;
+    if (row?.source_commit !== head || !/^[a-f0-9]{40}$/.test(head))
+      throw new Conflict("Local source mismatch.");
+    const snapshot = JSON.parse(String(row.snapshot)) as ReviewSnapshot;
+    const tree = (await plumbing(this.live.repo, ["rev-parse", head + "^{tree}"])).trim();
+    if (!snapshot.eligible || snapshot.base !== a.base || snapshot.target !== a.base ||
+        snapshot.tree !== tree || snapshot.revision !== run.revisionId ||
+        fingerprint([run.id, a.base, a.base, tree]) !== run.revisionId ||
+        (await plumbing(this.live.repo, ["rev-list", "--parents", "-n", "1", head])).trim() !== head + " " + a.base ||
+        fingerprint((await examFiles(this.live.repo, a.base, head, a.spec.paths)).sort()) !== fingerprint(run.files))
+      throw new Conflict("Local candidate changed.");
+    return { head, snapshot };
+  }
+
   private async verifiedRemoteCandidate(c: Case, a: Attempt, run: Execution) {
     const remote = run.remote;
     const scope = examJob.safeParse(remote?.exam);
@@ -1140,6 +1186,7 @@ export class Exam {
   }
   private async verifyCandidate(c: Case, a: Attempt, task: Task) {
     const r = task.execution!.runs.at(-1)!;
+    if (r.local) await this.localCandidate(c, a, r);
     const row = this.ledger.db
       .prepare(
         "SELECT source_commit,snapshot FROM revisions WHERE task_id=? AND run_id=? AND revision=?",
@@ -1173,16 +1220,25 @@ export class Exam {
         throw Error("Candidate ref changed.");
     }
     a.checks = [];
-    const ok = await this.verify(
+    const record = (check: Check) => {
+      a.checks.push(check);
+      this.save(c);
+    };
+    const ok = r.local && this.oracleVerifierSocket
+      ? await verifyViaOracle(this.oracleVerifierSocket, this.live.repo, r, record, head, ref, a.spec.paths)
+      : await this.verify(
       this.live.repo,
       r,
-      (k) => {
-        a.checks.push(k);
-        this.save(c);
-      },
+      record,
       head,
       ref,
     );
+    if (r.local) {
+      // Do not resurrect a cancelled attempt if LF-03 observed closure during Docker.
+      const current = this.load(await this.owned(c.number)).attempts.at(-1);
+      if (current?.runId !== r.id || current.status !== "verifying") return;
+      await this.localCandidate(c, a, r);
+    }
     a.status = ok ? "verified" : "stuck";
     a.revision = s.revision;
     a.head = head;

@@ -8,6 +8,7 @@ export type GatewayConfig = {
   api: string;
   core: string;
   coreToken: string;
+  runnerProbes?: boolean;
   clientId: string;
   clientSecret: string;
   operatorIds: string[];
@@ -49,7 +50,7 @@ export function gateway(c: GatewayConfig, transport: typeof fetch = fetch) {
   )
     throw Error("Missing gateway configuration.");
   const app = Fastify({
-    bodyLimit: 32768,
+    bodyLimit: c.runnerProbes ? 768 * 1024 : 32768,
     logger: serviceLogger,
   });
   const sessions = new Map<string, number>(),
@@ -75,6 +76,8 @@ export function gateway(c: GatewayConfig, transport: typeof fetch = fetch) {
   app.addHook("preClose", async () => {
     for (const k of sessions.keys()) end(k);
   });
+  const runnerRoute = (method: string, url: string) =>
+    c.runnerProbes && method === "POST" && /^\/api\/runner\/(claim|heartbeat|result)$/.test(url);
   app.addHook("onRequest", async (req, reply) => {
     reply
       .header("Cache-Control", "no-store")
@@ -95,7 +98,7 @@ export function gateway(c: GatewayConfig, transport: typeof fetch = fetch) {
         .send();
     if (
       req.method === "POST" &&
-      (o !== c.origin ||
+      ((!runnerRoute(req.method, req.url) && o !== c.origin) ||
         !req.headers["content-type"]?.startsWith("application/json"))
     )
       return reply.code(403).send();
@@ -118,6 +121,13 @@ export function gateway(c: GatewayConfig, transport: typeof fetch = fetch) {
       )
     )
       return;
+    if (c.runnerProbes && req.url !== "/api/runner/result" &&
+        Number(req.headers["content-length"]) > 32768) return reply.code(413).send();
+    if (runnerRoute(req.method, req.url)) {
+      if (o !== undefined || !req.headers.authorization?.startsWith("Bearer "))
+        return reply.code(401).send();
+      return;
+    }
     const key = hash(getCookie(req.headers.cookie, sid));
     if ((sessions.get(key) ?? 0) <= Date.now())
       return reply
@@ -238,14 +248,16 @@ export function gateway(c: GatewayConfig, transport: typeof fetch = fetch) {
     method: ["GET", "POST"],
     url: "/api/*",
     handler: async (req, reply) => {
-      // Forward only canonical operator routes. Internal automation and runner controls have a separate listener.
+      // Only Core knows the runner secret. Never substitute the operator credential.
+      const probe = runnerRoute(req.method, req.url);
+      // Forward only canonical operator routes and the three explicit probe paths.
       const path = req.url.split("?")[0];
       const read =
         /^\/api\/(?:(?:state|events)|(?:live|demo)\/(?:state|events|tasks\/[\w-]+\/(?:history|revisions(?:\/compare)?|runs\/[\w-]+\/review(?:\/history)?))|live\/goals(?:\/[\w-]+\/diff)?)$/;
       const write =
         /^\/api\/(?:simulation|tasks(?:\/[\w-]+\/approve)?|live\/(?:tasks(?:\/[\w-]+\/(?:approve|cancel|retry|runs\/[\w-]+\/review(?:\/feedback)?))?|goals(?:\/[\w-]+\/(?:approve|reject|replan|advance|reviewed|cancel|pause|resume))?))$/;
       if (
-        !(req.method === "GET" ? read : write).test(path) ||
+        (!probe && !(req.method === "GET" ? read : write).test(path)) ||
         /[\\%#]/.test(path)
       )
         return reply.code(404).send();
@@ -253,10 +265,10 @@ export function gateway(c: GatewayConfig, transport: typeof fetch = fetch) {
         stop = () => ctl.abort();
       reply.raw.once("close", stop);
       const headers: Record<string, string> = {
-        Authorization: "Bearer " + c.coreToken,
+        Authorization: probe ? req.headers.authorization! : "Bearer " + c.coreToken,
       };
       if (req.method === "POST") {
-        headers.origin = "http://localhost";
+        if (!probe) headers.origin = "http://localhost";
         headers["content-type"] = "application/json";
       }
       if (req.headers["last-event-id"])
@@ -264,7 +276,7 @@ export function gateway(c: GatewayConfig, transport: typeof fetch = fetch) {
           0,
           150,
         );
-      const t = setTimeout(stop, 15000);
+      const t = setTimeout(stop, probe ? 30000 : 15000);
       try {
         const r = await transport(c.core + req.url, {
           method: req.method,

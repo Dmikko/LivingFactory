@@ -17,12 +17,12 @@ import { plumbing } from "./revision.ts";
 const exec = promisify(execFile);
 export type Check = ReviewHistory["records"][number]["checks"][number];
 const image = "living-factory-verifier:m3";
-const localEngine =
+const defaultEngine =
   process.platform === "win32"
     ? "npipe:////./pipe/docker_engine"
     : "unix:///var/run/docker.sock";
-const docker = (args: string[], timeout = 30000) =>
-  exec("docker", ["--host", localEngine, ...args], {
+const dockerCommand = (engine: string) => (args: string[], timeout = 30000) =>
+  exec("docker", ["--host", engine, ...args], {
     timeout,
     maxBuffer: 1024 * 1024,
     windowsHide: true,
@@ -37,6 +37,15 @@ export async function verifyIntegration(
   sourceRef = "HEAD",
   previousTests: string[] = [],
 ) {
+  return verifyInDocker(cwd, run, record, head, sourceRef, previousTests);
+}
+
+export async function verifyInDocker(
+  cwd: string, run: Execution, record: (check: Check) => void, head: string,
+  sourceRef: string, previousTests: string[], engine = defaultEngine,
+  rootless = false,
+) {
+  const docker = dockerCommand(engine);
   const receipt = await mkdtemp(join(tmpdir(), "living-factory-verification-"));
   const bundle = join(receipt, "source.bundle");
   let container = "",
@@ -88,6 +97,18 @@ export async function verifyIntegration(
     if (!/^[a-f0-9]{64}$/.test(container))
       throw Error("Invalid container identity.");
     await docker(["start", container]);
+    if (rootless) {
+      // Read enforced cgroup limits from inside the isolated container.
+      const probe = 'const fs=require("node:fs"), os=require("node:os");' +
+        'const read=(f)=>fs.readFileSync("/sys/fs/cgroup/"+f,"utf8").trim();' +
+        'const [quota,period]=read("cpu.max").split(" ").map(Number);' +
+        'const ro=fs.readFileSync("/proc/self/mountinfo","utf8").split("\\n").some(l=>l.split(" ")[4]==="/"&&l.split(" ")[5].split(",").includes("ro"));' +
+        'if(process.getuid()!==1000 || !ro || fs.existsSync("/var/run/docker.sock") ||' +
+        'Object.keys(os.networkInterfaces()).some(n=>n!=="lo") || read("memory.max")!=="4294967296" ||' +
+        'read("pids.max")!=="1024" || quota/period!==Number(process.argv[1]))process.exit(1);';
+      await docker(["exec", container, "node", "-e", probe, String(cpuLimit)]);
+      record({ name: "Isolation", exit: 0, detail: "Read-only, offline, non-root and cgroup limits enforced" });
+    }
     await docker(
       [
         "exec",
@@ -105,7 +126,7 @@ export async function verifyIntegration(
     });
     const steps: [string, string[]][] = [];
     if (run.verification)
-      steps.push(["Agent test", ["node", "--test", run.verification.file]]);
+      steps.push(["Agent test", ["node", "--test", "--test-reporter=tap", run.verification.file]]);
     for (const test of new Set(previousTests))
       if (test !== run.verification?.file)
         steps.push(["Predecessor test " + test, ["node", "--test", test]]);
@@ -123,6 +144,15 @@ export async function verifyIntegration(
         ["exec", "--workdir", "/work/tree", container, ...args],
         180000,
       );
+      if (label === "Agent test" && run.local) {
+        const count = (field: string) => {
+          const values = receipt.stdout.split(/\r?\n/).filter(line => line.startsWith("# " + field + " "));
+          return values.length === 1 ? Number(values[0].split(" ")[2]) : NaN;
+        };
+        if (count("tests") !== run.verification?.tests || count("pass") !== run.verification?.passed ||
+            count("fail") !== 0 || count("pass") < 1)
+          throw Error("Independent test counts do not match the submission.");
+      }
       if (
         label.startsWith("Acceptance example ") &&
         !examplePassed(receipt.stdout)
@@ -176,7 +206,7 @@ export async function verifyIntegration(
       ]).catch(() => undefined);
       if (contexts) output += "\n" + contexts.stdout;
     }
-    await writeFile(join(receipt, "failed-check.log"), output.slice(-96000), {
+    if (!rootless) await writeFile(join(receipt, "failed-check.log"), output.slice(-96000), {
       mode: 0o600,
     });
     const detail = output.includes("No such image")
@@ -195,6 +225,6 @@ export async function verifyIntegration(
     if (/^[a-f0-9]{64}$/.test(container))
       await docker(["rm", "--force", container]).catch(() => {});
     await unlink(bundle).catch(() => {});
-    if (completed) await rmdir(receipt).catch(() => {});
+    if (completed || rootless) await rmdir(receipt).catch(() => {});
   }
 }
