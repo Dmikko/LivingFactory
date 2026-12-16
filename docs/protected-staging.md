@@ -11,6 +11,36 @@
 
 On 2 December the [first private frontend deploy](https://app.netlify.com/projects/living-factory-staging/deploys/6b107df9d99ca0b61ae1a132) published in 28 seconds, built from the repository root with `npm ci && npm run build` and served `dist/web`. Its Git SHA is `c014d3717f9cfa8ddd26e058c2418298bebe3f0b`. Both custom names still failed DNS resolution after publication. This verified the Netlify visitor gate. Factory authorization, the 3D world and SSE require the API.
 
+## Local Basic B verifier on Oracle
+
+The dedicated `lf-verifier` account runs its own rootless Docker daemon. Its
+verification service accepts one fixed `POST /verify` operation on
+`/run/lf-verifier/verify.sock`. The client group grants access only to that
+socket. Core mounts the directory read-only and has no Docker client or
+Docker socket. The broker trusts Core as the approval authority and validates
+the submitted bundle's single ref, commit, parent, revision and file scope.
+Only the rootless broker starts containers. It checks the enforced CPU,
+memory and process limits inside each read-only, networkless container.
+
+Provision Node 24 for the broker at `/home/lf-verifier/runtime/node` and
+install the locked production dependencies for its checkout. Provision the
+host service from `ops/cloud/lf-verifier.service`. Build
+`living-factory-verifier:m3` on the dedicated ARM64 daemon from the reviewed
+lockfile. Verify both outcomes using `ops/cloud/oracle-verifier-fixture.mjs`
+with `FACTORY_FIXTURE_REPO` pointing to a disposable checkout with the
+approved base and `FACTORY_VERIFIER_SOCKET` pointing to the private socket.
+The fixture creates two candidate refs, so use a disposable checkout.
+
+For staging, layer `compose.staging-local.yaml` on the existing staging
+and refinement manifests. Set `FACTORY_VERIFIER_GID` to the host socket's
+dedicated client group ID and configure the intended issue in feedback mode.
+Provision a distinct random runner token in the protected
+`runner_token` file for Core and a separate private copy on the laptop.
+Rotate by replacing both copies and restarting the runner and Core.
+The gateway forwards the bearer without holding a copy. Seed and verify the
+approved base in both Git repositories before running the laptop command.
+Enable the workflows only after explicitly approving the live acceptance.
+
 ## Infrastructure and recovery evidence
 
 The first connection after the owner unlocked `oracle-n8n` authenticated as `ubuntu`, with the explicit identity, batch mode and strict known-host verification. Subsequent authorized sessions completed the read-only inventory and isolated staging operations.

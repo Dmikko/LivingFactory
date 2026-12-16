@@ -1,0 +1,29 @@
+# Apply with the existing staging and refinement overlays, after review.
+services:
+  gateway:
+    environment:
+      FACTORY_LOCAL_EXECUTION: "1"
+  core:
+    environment:
+      FACTORY_LOCAL_EXECUTION: "1"
+      FACTORY_EXAM_ACTIONS_ENABLED: "0"
+      FACTORY_REFINEMENT_MODE: feedback
+      FACTORY_RUNNER_TOKEN_FILE: /run/secrets/runner_token
+      FACTORY_VERIFIER_SOCKET: /run/lf-verifier/verify.sock
+      GITHUB_REPOSITORY: ${GITHUB_REPOSITORY:?}
+      GITHUB_REPO_ID: ${GITHUB_REPO_ID:?}
+      GITHUB_BOT_ID: ${GITHUB_BOT_ID:?}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:?}
+      GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:?}
+      GITHUB_PRIVATE_KEY_FILE: /run/secrets/github_app_key
+    volumes:
+      - ${FACTORY_STAGING_REPO:?}:/workspace:rw
+      - /run/lf-verifier:/run/lf-verifier:ro
+    group_add: ["${FACTORY_VERIFIER_GID:?Unix socket client group ID required}"]
+    secrets: [runner_token, github_app_key]
+    networks: [actions_outbound]
+networks:
+  actions_outbound: {}
+secrets:
+  runner_token: {file: "${FACTORY_SECRETS_DIR:?}/runner_token"}
+  github_app_key: {file: "${FACTORY_SECRETS_DIR:?}/github_app_key"}

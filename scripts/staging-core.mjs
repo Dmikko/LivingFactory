@@ -40,6 +40,7 @@ const local = process.env.FACTORY_LOCAL_EXECUTION === "1";
 if (probe && local) throw Error("Choose either probe or execution.");
 if ((probe || local) && (examActions || refinementMode !== "feedback"))
   throw Error("Local jobs require feedback mode and disabled exam Actions.");
+const verifierSocket = local ? required("FACTORY_VERIFIER_SOCKET") : undefined;
 const runnerToken = probe || local ? secret("FACTORY_RUNNER_TOKEN") : undefined;
 const hub = api(ledger.demo(), 6500, { ledger, live }, token, runnerToken, local);
 if (refinementMode) {
@@ -66,6 +67,7 @@ if (refinementMode) {
     }),
     undefined,
     refinementMode,
+    verifierSocket,
   );
   const { address } = await lookup("lf-staging-refinement-core", { family: 4 });
   if (!Object.values(networkInterfaces()).flat().some((ip) => ip.address === address && !ip.internal))

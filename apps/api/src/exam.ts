@@ -5,6 +5,7 @@ import type { Issue, IssueEvent, Comment, GitHubExam } from "./github-exam.ts";
 import { Conflict, LiveFactory } from "./live.ts";
 import { Ledger } from "./ledger.ts";
 import { plumbing } from "./revision.ts";
+import { verifyViaOracle } from "./oracle-verification.ts";
 import { verifyIntegration, type Check } from "./verification.ts";
 import { examApproval, examFiles, examJob } from "./actions-exam.ts";
 
@@ -186,6 +187,7 @@ export class Exam {
   private gh: GitHubExam;
   private verify: typeof verifyIntegration;
   private readonly refinementMode?: RefinementMode;
+  private readonly oracleVerifierSocket?: string;
   private busy = false;
   private jobs = new Map<string, Promise<void>>();
   constructor(
@@ -194,12 +196,14 @@ export class Exam {
     gh: GitHubExam,
     verify = verifyIntegration,
     refinementMode?: RefinementMode,
+    oracleVerifierSocket?: string,
   ) {
     this.ledger = ledger;
     this.live = live;
     this.gh = gh;
     this.verify = verify;
     this.refinementMode = refinementMode;
+    this.oracleVerifierSocket = oracleVerifierSocket;
   }
   private load(i: Issue): Case {
     const row = this.ledger.db
@@ -1216,13 +1220,16 @@ export class Exam {
         throw Error("Candidate ref changed.");
     }
     a.checks = [];
-    const ok = await this.verify(
+    const record = (check: Check) => {
+      a.checks.push(check);
+      this.save(c);
+    };
+    const ok = r.local && this.oracleVerifierSocket
+      ? await verifyViaOracle(this.oracleVerifierSocket, this.live.repo, r, record, head, ref, a.spec.paths)
+      : await this.verify(
       this.live.repo,
       r,
-      (k) => {
-        a.checks.push(k);
-        this.save(c);
-      },
+      record,
       head,
       ref,
     );
