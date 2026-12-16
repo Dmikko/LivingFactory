@@ -3,6 +3,8 @@ import { z } from "zod";
 export const examModel = "gpt-6.2-sol";
 export const examWallSeconds = 600;
 export const examOutputTokens = 8192;
+export const hostedExamTotalTokens = 32000;
+export const localExamTotalTokens = 300000;
 export const examRequestLimit = 12;
 export const examPath = z.string().max(150).regex(/^(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:[cm]?js|tsx?|jsx|css|html|md)$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -16,9 +18,12 @@ export const examJob = z.strictObject({
   paths: z.array(examPath).min(1).max(12),
   testFile: z.string().regex(/^(?:[\w-]+\/)*[\w-]+\.test\.[cm]?js$/),
   model: z.literal(examModel),
-  tokens: z.int().min(1024).max(32000),
+  tokens: z.int().min(1024).max(hostedExamTotalTokens),
 }).refine((job) => job.paths.includes(job.testFile) && new Set(job.paths).size === job.paths.length);
 export type ExamJob = z.infer<typeof examJob>;
+export const localExamJob = examJob.safeExtend({
+  tokens: z.int().min(1024).max(localExamTotalTokens),
+});
 
 export const claimRequest = z.strictObject({ kind: z.enum(["probe", "execute"]) });
 export const reservation = z.strictObject({
@@ -30,10 +35,12 @@ export const claimedJob = reservation.extend({
   kind: z.enum(["probe", "execute"]),
   base: z.string().regex(/^[a-f0-9]{40}$/),
   specHash: digest,
-  job: examJob,
+  job: localExamJob,
   deadline: z.int().positive(),
   expires: z.int().positive(),
-}).refine((value) => value.expires <= value.deadline);
+}).refine(({ kind, job, expires, deadline }) =>
+  expires <= deadline && (kind === "execute" || job.tokens <= hostedExamTotalTokens)
+);
 export const claimResponse = claimedJob.nullable();
 export const heartbeatResponse = z.union([
   z.strictObject({ stop: z.literal(true) }),
@@ -98,5 +105,7 @@ export type LocalReport = z.infer<typeof localReport>;
 export type LocalResult = z.infer<typeof localResult>;
 export interface LocalExecution extends Omit<LocalProbe, "outcome"> {
   outcome?: LocalReport["kind"];
+  abortReason?: "budget";
+  budgetExceeded?: { metric: "totalTokens" | "outputTokens"; limit: number };
   source?: string;
 }

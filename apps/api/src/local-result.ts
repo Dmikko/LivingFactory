@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  examOutputTokens, localReport, type Execution, type LocalReport,
+  examOutputTokens, localExamJob, localReport, type ExamJob, type Execution, type LocalReport, type LocalExecution,
   type LocalResult, type Reservation,
 } from "@factory/contracts";
 import { examFiles } from "./actions-exam.ts";
@@ -21,8 +21,14 @@ export function signedResult(proof: Reservation, input: LocalReport): LocalResul
   return { ...proof, report, checksum };
 }
 
-export function overBudget(usage: LocalReport["usage"], tokens: number) {
-  return (usage.totalTokens ?? 0) > tokens || (usage.outputTokens ?? 0) > examOutputTokens;
+export function localExamApproval(runId: string, base: string, deadline: number, job: ExamJob) {
+  return digest([runId, base, deadline, localExamJob.parse(job)]);
+}
+
+export function exceededBudget(usage: LocalReport["usage"], tokens: number): LocalExecution["budgetExceeded"] {
+  if ((usage.totalTokens ?? 0) > tokens) return { metric: "totalTokens", limit: tokens };
+  if ((usage.outputTokens ?? 0) > examOutputTokens)
+    return { metric: "outputTokens", limit: examOutputTokens };
 }
 
 // Rebuild using a private Git index. Never unpack runner paths into Core's checkout.

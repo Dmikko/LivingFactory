@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { LocalResult } from "@factory/contracts";
-import { digest, reconstruct, signedResult, overBudget } from "./local-result.ts";
+import { digest, exceededBudget, localExamApproval, reconstruct, signedResult } from "./local-result.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
-import { claimedJob, examJob, examModel, type Reservation, type ProbeResult, eventSchema, islands, liveInput } from "@factory/contracts";
+import { claimedJob, examJob, examModel, localExamJob, localExamTotalTokens, type Reservation, type ProbeResult, eventSchema, islands, liveInput } from "@factory/contracts";
 import type {
   AgentStatus,
   CodexAppServerAdapter,
@@ -28,6 +28,7 @@ const leaseMs = 30_000;
 const budget = z.object({
   maxWallSecondsPerTask: z.number().positive().max(3600),
   maxTotalTokensPerTask: z.number().int().positive(),
+  maxLocalBasicBTokensPerTask: z.int().min(1024).max(localExamTotalTokens).optional(),
   maxRetriesPerTask: z.number().int().min(0).max(3),
 });
 export const limits = budget.parse(
@@ -179,11 +180,11 @@ export class LiveFactory {
 
   private scope(t: Task, specHash: string, deadline: number) {
     const run = this.current(t);
-    const job = examJob.parse({
+    const job = (this.localEnabled ? localExamJob : examJob).parse({
       ...t.exam, taskId: t.id, title: t.title, instructions: t.execution!.instructions,
       testFile: t.execution!.testFile, model: examModel, tokens: run.tokenLimit,
     });
-    const approval = digest([specHash, examApproval(run.id, run.base, deadline, job)]);
+    const approval = digest([specHash, localExamApproval(run.id, run.base, deadline, job)]);
     return { job, specHash, approval, deadline, base: run.base, runId: run.id };
   }
 
@@ -271,10 +272,11 @@ export class LiveFactory {
     if (!local || this.importing.size) throw new Conflict("Unexpected local result.");
     const { report, checksum, ...proof } = input;
     const { job, approval } = this.scope(t, local.specHash, local.deadline);
+    const budgetExceeded = exceededBudget(report.usage, job.tokens);
     if (report.base !== run.base || report.specHash !== local.specHash ||
         approval !== input.approval || signedResult(proof, report).checksum !== checksum ||
         (report.verification && report.verification.file !== job.testFile) ||
-        (report.kind !== "interrupted" && overBudget(report.usage, job.tokens)))
+        ((report.kind === "interrupted") !== Boolean(budgetExceeded)))
       throw new Conflict("Local report does not match approval.");
     const guard = () => {
       if (this.reserved(input) !== t) throw new Conflict("Reservation ended during import.");
@@ -298,10 +300,16 @@ export class LiveFactory {
         run.examResult = { kind: report.kind, message: report.message };
       local.receipt = receipt;
       local.outcome = report.kind;
+      if (budgetExceeded) {
+        local.abortReason = "budget";
+        local.budgetExceeded = budgetExceeded;
+      }
       this.activity(t, "Local result accepted: " + report.kind);
       if (report.kind === "done") this.finish(t, "completed");
-      else this.finish(t, report.kind === "interrupted" ? "interrupted" : "failed",
-        "Local execution " + report.kind + ".");
+      else if (budgetExceeded) {
+        const { metric, limit } = budgetExceeded;
+        this.finish(t, "interrupted", `Local execution exceeded ${metric} budget (${report.usage[metric]} / ${limit}).`);
+      } else this.finish(t, "failed", "Local execution " + report.kind + ".");
     };
     const pending = persist();
     this.importing.set(receipt, pending);
@@ -349,7 +357,9 @@ export class LiveFactory {
     const run: Execution = {
       id: randomUUID(),
       status: "pending",
-      tokenLimit: data.tokenLimit ?? this.policy.maxTotalTokensPerTask,
+      tokenLimit: scoped?.exam && this.localEnabled
+        ? this.policy.maxLocalBasicBTokensPerTask ?? this.policy.maxTotalTokensPerTask
+        : data.tokenLimit ?? this.policy.maxTotalTokensPerTask,
       profile: data.profile ?? "local",
       budgetPolicy: data.budgetPolicy ?? "cancel",
       softPercent: data.softPercent ?? 80,

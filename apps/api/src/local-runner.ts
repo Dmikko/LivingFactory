@@ -6,8 +6,8 @@ import {
 } from "@factory/contracts";
 import { checkout, baseCommit, worktreeFor } from "./worktree.ts";
 import { plumbing, snapshot } from "./revision.ts";
-import { examApproval, examFiles } from "./actions-exam.ts";
-import { digest, overBudget, signedResult } from "./local-result.ts";
+import { examFiles } from "./actions-exam.ts";
+import { digest, exceededBudget, localExamApproval, signedResult } from "./local-result.ts";
 import { LocalCodex } from "./codex.ts";
 
 export type Post = (op: string, body: unknown) => Promise<unknown>;
@@ -58,7 +58,7 @@ async function implement(
         if (value !== undefined) usage[key] = Math.max(usage[key] ?? 0, value);
       }
       Object.assign(run, fields);
-      if (overBudget(usage, job.tokens)) control.abort("budget");
+      if (exceededBudget(usage, job.tokens)) control.abort("budget");
     });
     signal.throwIfAborted();
     const test = run.verification;
@@ -93,7 +93,7 @@ export async function pollOnce(
   const claim = claimResponse.parse(await post("claim", claimRequest.parse({ kind })));
   if (!claim) return;
   const { runId, lease, approval, base, deadline, specHash, job } = claim;
-  if (claim.kind !== kind || approval !== digest([specHash, examApproval(runId, base, deadline, job)]))
+  if (claim.kind !== kind || approval !== digest([specHash, localExamApproval(runId, base, deadline, job)]))
     throw Error("Unexpected claim.");
   const proof: Reservation = reservation.parse({ runId, lease, approval });
   const control = new AbortController();
