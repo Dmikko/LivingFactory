@@ -22,6 +22,21 @@ Open **http://127.0.0.1:5173/**. The API health check is available at **http://1
 3. Open **Approvals** to approve a simulated release. The task reaches 100% and appears under **Tasks → Completed**.
 4. Pause freezes automatic transitions across all open tabs. Commands and approvals remain available. The simulation rests when all clients disconnect. The list view exposes the same inspectors and appears automatically if WebGL fails.
 
+## Local runner transport probe
+
+Run `npm run runner` from the repository root with `FACTORY_RUNNER_URL` set to the
+gateway HTTPS origin (or `http://127.0.0.1:PORT` for local tests) and
+`FACTORY_RUNNER_TOKEN_FILE` pointing to an external private file containing a separate
+random base64url token (32–128 characters). The runner polls every ten seconds.
+Use `npm run runner -- --once` for one poll. It opens no listener.
+
+The gateway and staging Core opt in with `FACTORY_RUNNER_PROBE=1`. Only Core
+and the runner need the token file. Use one Core process, one dedicated test
+issue in feedback mode and disabled exam Actions. Each probe consumes an approved
+attempt. A 30-second reservation renews only until the original deadline.
+An acknowledged probe ends as interrupted, with a retained receipt and no revision.
+It cannot publish a PR. Keep this mode off for real deliveries.
+
 ## Verification
 
 | Command | Coverage |

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
-import { eventSchema, islands, liveInput } from "@factory/contracts";
+import { claimedJob, examJob, examModel, type Reservation, type ProbeResult, eventSchema, islands, liveInput } from "@factory/contracts";
 import type {
   AgentStatus,
   CodexAppServerAdapter,
@@ -21,6 +21,8 @@ import type { ActionsExecution } from "./actions-execution.ts";
 import { actionsIdentityMismatch } from "./actions.ts";
 import { examApproval, examWallSeconds } from "./actions-exam.ts";
 
+const leaseMs = 30_000;
+const digest = (data: unknown) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
 const budget = z.object({
   maxWallSecondsPerTask: z.number().positive().max(3600),
   maxTotalTokensPerTask: z.number().int().positive(),
@@ -109,7 +111,7 @@ export class LiveFactory {
     return t;
   }
   private notify(feedbackRevision?: string) {
-    if (this.executionAvailable || this.remote) {
+    if (this.executionAvailable || this.remote || this.probesEnabled) {
       const active = this.state.tasks.some((task) => transient(this.current(task).status));
       const latest = this.state.tasks.flatMap((task) => task.execution?.runs ?? [])
         .filter((run) => run.decided && run.ended)
@@ -169,9 +171,102 @@ export class LiveFactory {
       payload: { agentId: id, status },
     });
   }
+  // One Core process owns the ledger. Mutations stay synchronous through notify().
+  private probeTask?: Task;
+  private probeTimer?: NodeJS.Timeout;
+
+  private scope(t: Task, specHash: string, deadline: number) {
+    const run = this.current(t);
+    const job = examJob.parse({
+      ...t.exam, taskId: t.id, title: t.title, instructions: t.execution!.instructions,
+      testFile: t.execution!.testFile, model: examModel, tokens: run.tokenLimit,
+    });
+    const approval = digest([specHash, examApproval(run.id, run.base, deadline, job)]);
+    return { job, specHash, approval, deadline, base: run.base, runId: run.id };
+  }
+
+  private scheduleExpiry() {
+    clearTimeout(this.probeTimer);
+    const probe = this.current(this.probeTask!).probe!;
+    const end = probe.expires ?? probe.deadline;
+    this.probeTimer = setTimeout(() => {
+      if (this.pendingProbe()) this.scheduleExpiry();
+    }, Math.max(1, end - Date.now()));
+    this.probeTimer.unref();
+  }
+
+  private pendingProbe() {
+    const task = this.probeTask;
+    if (task) {
+      const probe = this.current(task).probe!;
+      if (Date.now() >= (probe.expires ?? probe.deadline)) {
+        this.finish(task, "timed_out", "Local reservation expired.");
+        return;
+      }
+    }
+    return task;
+  }
+
+  claimProbe() {
+    const t = this.pendingProbe();
+    if (!t) return null;
+    const run = this.current(t), p = run.probe!;
+    if (p.leaseHash || run.status !== "starting" || run.decision !== "approved")
+      throw new Conflict("Job is already reserved.");
+    const scope = this.scope(t, p.specHash, p.deadline);
+    if (scope.approval !== p.approval) throw new Conflict("Approved scope changed.");
+    const lease = randomUUID(), expires = Math.min(Date.now() + leaseMs, p.deadline);
+    const reply = claimedJob.parse({ ...scope, lease, expires, kind: "probe" });
+    p.leaseHash = digest(lease);
+    p.expires = expires;
+    run.status = "running";
+    t.status = "working";
+    this.activity(t, "Local runner reserved the approved probe.");
+    this.scheduleExpiry();
+    this.notify();
+    return reply;
+  }
+
+  private reserved(input: Reservation) {
+    const t = this.pendingProbe();
+    if (!t) return;
+    const run = this.current(t), p = run.probe!;
+    if (run.id === input.runId && run.status === "running" && run.decision === "approved" &&
+        p.approval === input.approval && p.leaseHash === digest(input.lease))
+      return t;
+  }
+
+  heartbeat(input: Reservation) {
+    const t = this.reserved(input);
+    if (!t) return { stop: true };
+    const p = this.current(t).probe!;
+    p.expires = Math.min(Date.now() + leaseMs, p.deadline);
+    this.scheduleExpiry();
+    this.notify();
+    return { stop: false, expires: p.expires };
+  }
+
+  receiveProbe(input: ProbeResult) {
+    const receipt = digest(input);
+    const t = this.reserved(input);
+    if (!t) {
+      // Only an exact replay of a committed receipt is safe after restart.
+      const saved = this.ledger.load("live")?.tasks
+        .flatMap(task => task.execution?.runs ?? []).find(r => r.id === input.runId);
+      if (saved?.probe?.receipt === receipt) return;
+      throw new Conflict("Invalid or expired reservation.");
+    }
+    const p = this.current(t).probe!;
+    p.receipt = receipt;
+    p.outcome = input.outcome;
+    // Transport only. No revision, examResult or successful execution is inferred.
+    this.finish(t, input.outcome === "failed" ? "failed" : "interrupted",
+      "Runner probe " + input.outcome + ". No implementation or verified revision.");
+  }
+
   planning = false;
   get occupied() {
-    return Boolean(this.active || this.planning);
+    return Boolean(this.active || this.planning || this.pendingProbe());
   }
   async create(
     input: z.infer<typeof liveInput>,
@@ -340,15 +435,35 @@ export class LiveFactory {
     });
     this.notify();
   }
-  approve(id: string, runId: string, deadline?: number) {
+  probesEnabled = false;
+  approve(id: string, runId: string, deadline?: number, specHash?: string) {
     const t = this.task(id),
       run = this.current(t);
-    if (!this.executionAvailable && !(t.exam ? this.remote?.examReady : this.remote?.ready))
+    const probe = this.probesEnabled && t.exam;
+    if (!probe && !this.executionAvailable && !(t.exam ? this.remote?.examReady : this.remote?.ready))
       throw new Conflict(runnerUnavailable);
     if (this.occupied || run.status !== "pending" || run.id !== runId)
       throw new Conflict(
         "This run is no longer pending or another live run is active.",
       );
+    if (probe) {
+      if (!specHash || !/^[a-f0-9]{64}$/.test(specHash) || !/^[a-f0-9]{40}$/.test(run.base))
+        throw new Conflict("Approved exam scope required.");
+      const end = Math.min(deadline ?? Infinity, Date.now() +
+        Math.min(examWallSeconds, this.policy.maxWallSecondsPerTask) * 1000);
+      if (end <= Date.now()) throw new Conflict("Expired approval.");
+      const { approval } = this.scope(t, specHash, end);
+      run.probe = { specHash, deadline: end, approval };
+      run.decision = "approved";
+      run.decided = new Date().toISOString();
+      run.status = "starting";
+      t.status = "queued";
+      this.probeTask = t;
+      this.scheduleExpiry();
+      this.activity(t, "Approved for local transport probe.");
+      this.notify();
+      return;
+    }
     if (this.remote) {
       if (!this.remote.supports(t))
         throw new Conflict("This task is outside the configured Actions runner scope.");
@@ -395,6 +510,10 @@ export class LiveFactory {
       run.decision = "cancelled";
       run.decided = new Date().toISOString();
       this.finish(t, "cancelled", "Start request cancelled.");
+      return;
+    }
+    if (this.pendingProbe() === t) {
+      this.finish(t, "cancelled", "Local reservation cancelled.");
       return;
     }
     if (this.active?.id !== id || !transient(run.status))
@@ -467,11 +586,16 @@ export class LiveFactory {
     this.active = { id: task.id, controller, done };
   }
   async close() {
+    if (this.probeTask) this.finish(this.probeTask, "interrupted", "Core stopped during reservation.");
     this.active?.controller.abort("interrupted");
     await this.active?.done;
   }
   private finish(t: Task, status: RunStatus, message?: string) {
     const run = this.current(t);
+    if (this.probeTask === t) {
+      clearTimeout(this.probeTimer);
+      this.probeTask = undefined;
+    }
     run.status = status;
     run.ended = new Date().toISOString();
     run.error = message;

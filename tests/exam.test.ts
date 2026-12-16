@@ -74,7 +74,7 @@ it("denies merge, deployment and pushes outside the issue namespace before authe
     ] as ReviewSnapshot["files"]),
   ).toBe(false);
 });
-it("reconciles duplicate polls through a retained Git revision, independent test, PR and owner review", async () => {
+it.each([false, true])("applies human approval and publication gates (transport probe: %s)", async (probe) => {
   const repo = mkdtempSync(join(tmpdir(), "lf-exam-test-"));
   const git = (args: string[], cwd = repo) =>
     execFileSync("git", args, {
@@ -118,6 +118,7 @@ it("reconciles duplicate polls through a retained Git revision, independent test
       });
     },
   });
+  live.probesEnabled = probe;
   const issue: Issue = {
     id: 101,
     number: 1,
@@ -249,6 +250,19 @@ it("reconciles duplicate polls through a retained Git revision, independent test
     issue.labels = [{ name: "Approved" }];
     await exam.action(1, "dispatch");
     await expect(exam.action(1, "dispatch")).rejects.toThrow();
+    if (probe) {
+      const job = live.claimProbe()!;
+      expect(job.job.approvalId).toBe(String(approval));
+      expect(job.job.paths).toEqual(spec.paths);
+      expect(job.base).toBe(git(["rev-parse", "HEAD"]));
+      live.receiveProbe({ runId: job.runId, lease: job.lease, approval: job.approval,
+        outcome: "acknowledged" });
+      await exam.action(1, "result");
+      await exam.action(1, "qa");
+      expect(issue.labels.map(l => l.name)).toEqual(["Stuck"]);
+      expect([starts, verified, published, pr]).toEqual([0, 0, "", false]);
+      return;
+    }
     await expect
       .poll(() => live.state.tasks[0].execution!.runs[0].status, {
         timeout: 10000,

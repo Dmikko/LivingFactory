@@ -796,7 +796,7 @@ export class Exam {
         ) !== approval
       )
         throw new Conflict("Approval changed before dispatch.");
-      this.live.approve(task.id, run.id, Date.now() + 1800000);
+      this.live.approve(task.id, run.id, Date.now() + 1800000, fingerprint(attempt.spec));
     }
     attempt.runId = run.id;
     if (run.remote?.exam) attempt.remote = true;
