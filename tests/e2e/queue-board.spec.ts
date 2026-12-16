@@ -144,3 +144,60 @@ test("renders task titles as literal text on a narrow screen", async ({ page }, 
   await expect(page.getByRole("status")).toHaveText("Queue empty");
   await expect(page.locator("#capacity")).toHaveText("Capacity: 0/5");
 });
+
+test("clears a full queue only after confirmation and refreshes the UI", async ({ page }) => {
+  const title = page.getByRole("textbox", { name: "Task title" });
+  const add = page.getByRole("button", { name: "Add task" });
+  const finish = page.getByRole("button", { name: "Finish next task" });
+  const clear = page.getByRole("button", { name: "Clear queue" });
+  const capacity = page.locator("#capacity");
+  const count = page.getByRole("status");
+  const items = page.getByRole("list", { name: "Waiting tasks" }).getByRole("listitem");
+
+  await expect(clear).toBeDisabled();
+  const titles = ["Review", "Build", "Review", "Test", "Ship"];
+  for (const name of titles) {
+    await title.fill(name);
+    await add.click();
+  }
+  const fullQueue = await items.allTextContents();
+  await expect(clear).toBeEnabled();
+
+  const dismiss = page.waitForEvent("dialog").then(async (dialog) => {
+    await dialog.dismiss();
+    expect(dialog.type()).toBe("confirm");
+  });
+  await Promise.all([dismiss, clear.click()]);
+
+  await expect(items).toHaveText(fullQueue);
+  await expect(count).toHaveText("5 tasks waiting");
+  await expect(capacity).toHaveText("Capacity: 5/5 — Queue full");
+  await expect(add).toBeDisabled();
+  await expect(finish).toBeEnabled();
+  await expect(clear).toBeEnabled();
+
+  const accept = page.waitForEvent("dialog").then(async (dialog) => {
+    await dialog.accept();
+    expect(dialog.type()).toBe("confirm");
+  });
+  await Promise.all([accept, clear.click()]);
+
+  await expect(items).toHaveCount(0);
+  await expect(count).toHaveText("Queue empty");
+  await expect(capacity).toHaveText("Capacity: 0/5");
+  await expect(add).toBeEnabled();
+  await expect(finish).toBeDisabled();
+  await expect(clear).toBeDisabled();
+  await expect(title).toBeFocused();
+
+  await title.fill("Pack");
+  await title.press("Enter");
+  await expect(items).toHaveText(["Pack — Next — Est. wait: 0 min"]);
+  await expect(items.first()).toHaveAttribute("value", "1");
+  await expect(count).toHaveText("1 task waiting");
+  await expect(capacity).toHaveText("Capacity: 1/5");
+  await expect(clear).toBeEnabled();
+
+  await finish.click();
+  await expect(clear).toBeDisabled();
+});

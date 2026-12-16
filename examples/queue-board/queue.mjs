@@ -30,5 +30,8 @@ export function createQueue() {
     finishNext() {
       return tasks.shift();
     },
+    clear() {
+      tasks.length = 0;
+    },
   };
 }
