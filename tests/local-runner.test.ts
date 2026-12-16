@@ -1,11 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { claimedJob } from "@factory/contracts";
+import { claimedJob, examJob, type CodexAppServerAdapter } from "@factory/contracts";
+import { pollOnce } from "../apps/api/src/local-runner.ts";
+import { signedResult } from "../apps/api/src/local-result.ts";
 import { Ledger } from "../apps/api/src/ledger.ts";
 import { LiveFactory } from "../apps/api/src/live.ts";
 import { api } from "../apps/api/src/server.ts";
@@ -23,14 +25,14 @@ afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
 });
 
-async function fixture(approve = true, db = ":memory:") {
+async function fixture(approve = true, db = ":memory:", execution = false, repo = process.cwd(), approvedBase = base) {
   const ledger = new Ledger(db);
-  const live = new LiveFactory(ledger, process.cwd(), undefined, undefined, false);
-  const app = api(ledger.demo(), 6500, { live, ledger }, internal, token);
+  const live = new LiveFactory(ledger, repo, undefined, undefined, false);
+  const app = api(ledger.demo(), 6500, { live, ledger }, internal, token, execution);
   cleanup.push(() => app.close());
   const task = await live.create(
     { title: "Test", instructions: "Test the queue", testFile: file },
-    { id: "LIVE-" + randomUUID(), base,
+    { id: "LIVE-" + randomUUID(), base: approvedBase,
       exam: { issueId: "101", number: 1, approvalId: "7", paths: [file] } },
   );
   const run = task.execution!.runs[0];
@@ -171,3 +173,64 @@ it("runs the outbound CLI once against a loopback Core without Codex", async () 
     rmdirSync(dir);
   }
 }, 20000);
+
+it.each([
+  { metric: "totalTokens", limit: 300000, totalTokens: 300001, outputTokens: 400 },
+  { metric: "outputTokens", limit: 8192, totalTokens: 70000, outputTokens: 8193 },
+] as const)("persists a local $metric abort from cumulative reports and keeps hosted scope capped", async (crossing) => {
+  const repo = mkdtempSync(join(tmpdir(), "lf-budget-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  git("init");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "Base");
+  const approvedBase = git("rev-parse", "HEAD");
+  const { task, live, ledger, post, run } = await fixture(true, ":memory:", true, repo, approvedBase);
+  cleanup.push(async () => { rmSync(repo, { recursive: true, force: true }); });
+  const ordinary = await live.create({ title: "Ordinary task", instructions: "Inspect the queue" });
+  expect(ordinary.execution!.runs[0].tokenLimit).toBe(32000);
+  expect(run.tokenLimit).toBe(300000);
+  expect(run.local!.deadline - Date.parse(run.requested)).toBeLessThanOrEqual(601000);
+  expect(run.local!.deadline - Date.parse(run.decided!)).toBeGreaterThan(599000);
+
+  const intermediate = { totalTokens: 55504, inputTokens: 55203, cachedInputTokens: 31795, outputTokens: 301 };
+  const last = {
+    totalTokens: crossing.totalTokens,
+    outputTokens: crossing.outputTokens,
+    inputTokens: crossing.totalTokens - crossing.outputTokens,
+    cachedInputTokens: 35000,
+  };
+  const adapter: CodexAppServerAdapter = {
+    mode: "live",
+    async run(_task, _cwd, _sink, signal, update) {
+      for (let i = 0; i < 6; i++) update(intermediate);
+      expect(signal.aborted).toBe(false);
+      update(last);
+      expect(signal.reason).toBe("budget");
+    },
+  };
+  const transport: Parameters<typeof pollOnce>[0] = async (op, body) => {
+    const response = await post(op, body as object);
+    expect(response.statusCode).toBe(200);
+    const value = response.json();
+    if (op === "claim" && value) {
+      const job = claimedJob.parse(value);
+      expect(job.job.tokens).toBe(300000);
+      expect(examJob.safeParse(job.job).success).toBe(false);
+      expect(examJob.safeParse({ ...job.job, tokens: 32000 }).success).toBe(true);
+      expect(claimedJob.safeParse({ ...job, kind: "probe" }).success).toBe(false);
+      const proof = { runId: job.runId, lease: job.lease, approval: job.approval };
+      const rejected = await post("result", signedResult(proof, {
+        kind: "interrupted", message: "Below the authorized budget",
+        base: approvedBase, specHash, usage: intermediate,
+      }));
+      expect(rejected.statusCode).toBe(409);
+    }
+    return value;
+  };
+
+  expect(await pollOnce(transport, repo, "execute", adapter)).toBe(run.id);
+  const retained = ledger.load("live")!.tasks.find(({ id }) => id === task.id)!.execution!.runs[0];
+  expect(retained).toMatchObject({
+    ...last, status: "interrupted", tokenLimit: 300000,
+    local: { outcome: "interrupted", abortReason: "budget", budgetExceeded: { metric: crossing.metric, limit: crossing.limit } },
+  });
+});

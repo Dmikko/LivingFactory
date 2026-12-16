@@ -505,7 +505,12 @@ export class LocalCodex implements CodexAppServerAdapter {
           config,
           developerInstructions: planning
             ? "Design a small dependency graph using only the provided scope. Return the requested structured plan immediately. Do not use tools or inspect files."
-            : "Implement the approved local task in this worktree. Use only local file and command tools. Do not merge, deploy, commit, install dependencies or access remote services.",
+            : [
+                "Implement the approved local task in this worktree. Use only local file and command tools. Do not merge, deploy, commit, install dependencies or access remote services.",
+                ...(task.exam && !this.hostedExam ? [
+                  "Start with the exact approved files listed in the task and its designated test. Read focused excerpts and limit command output to about 1200 tokens per call. Inspect related code only when needed to understand or verify the change. Avoid repository-wide searches and whole-document dumps.",
+                ] : []),
+              ].join(" "),
         },
         z.object({
           thread: z.object({ id: identifier }),

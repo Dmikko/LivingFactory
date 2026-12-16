@@ -1,7 +1,11 @@
 import { expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Exam, specification, type RefinementMode } from "../apps/api/src/exam";
-import type { Comment, GitHubExam, Issue } from "../apps/api/src/github-exam";
+import type { Comment, GitHubExam, Issue, IssueEvent } from "../apps/api/src/github-exam";
 import { Ledger } from "../apps/api/src/ledger";
 import { LiveFactory } from "../apps/api/src/live";
 import { stagingRefinement } from "../apps/api/src/staging-refinement";
@@ -79,7 +83,7 @@ function refinementFixture() {
   const live = new LiveFactory(ledger, ".", undefined, undefined, false);
   const instance = (mode: RefinementMode) =>
     new Exam(ledger, live, github as unknown as GitHubExam, undefined, mode);
-  return { issue, comments, github, instance, live };
+  return { issue, comments, github, instance, live, ledger };
 }
 
 it("reconciles one manually implemented issue from LF-01 through LF-04 on the canonical base", async () => {
@@ -377,4 +381,68 @@ it("reconciles an unacknowledged feedback publication from the bot comment witho
   expect(await instance("feedback").action(issue.number, "refined", submit)).toEqual({ state: "Ready for approval" });
   expect(github.comment).toHaveBeenCalledTimes(2);
   expect(comments).toHaveLength(3);
+});
+
+it("reuses the current refinement and keeps complete owner answers for the last local attempt", async () => {
+  const { issue, comments, github, instance, manifest, ledger } = await feedbackFixture();
+  const repo = mkdtempSync(join(tmpdir(), "lf-feedback-dispatch-"));
+  const live = new LiveFactory(ledger, repo, undefined, undefined, false);
+  live.localEnabled = true;
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+  try {
+    git("init");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "Base");
+    const previousRefinement = { id: 2, body: feedback, user: { id: 9, type: "User" }, created_at: "2026-01-02", updated_at: "2026-01-02" };
+    comments.push(previousRefinement);
+    const refinement = instance("feedback");
+    const claim = await refinement.action(issue.number, "claim");
+    await refinement.action(issue.number, "refined", { ...claim, spec: { ...manifest.spec, questions: [] } });
+
+    const ownerAnswer = "Use the existing test cases and preserve this complete clarification. ".repeat(9).trim();
+    comments.push({ ...previousRefinement, id: 4, body: ownerAnswer, created_at: "2026-01-03", updated_at: "2026-01-03" });
+    const readCase = () => JSON.parse(String(ledger.db.prepare("SELECT projection FROM exam_cases WHERE issue_id=?").get("8")!.projection));
+    const retained = readCase();
+    retained.attempts = [
+      { approval: "51", taskId: "first", status: "question", feedbackAfter: "2026-01-02" },
+      { approval: "52", taskId: "second", status: "stuck", feedbackAfter: "2026-01-04" },
+    ];
+    const saveCase = (record: unknown) =>
+      ledger.db.prepare("UPDATE exam_cases SET projection=? WHERE issue_id=?").run(JSON.stringify(record), "8");
+    saveCase(retained);
+    issue.labels = [{ name: "Approved" }];
+    const event: IssueEvent = { id: 53, event: "labeled", label: { name: "Approved" }, actor: issue.user, created_at: "2026-01-06" };
+    const gh = {
+      ...github, base: "trunk", remote: "fixture",
+      events: async () => [event],
+      git: vi.fn(async () => git("fetch", "--no-tags", ".", "HEAD")),
+    };
+    const exam = new Exam(ledger, live, gh as unknown as GitHubExam, undefined, "feedback");
+    await expect(exam.action(issue.number, "dispatch")).rejects.toThrow("New operator feedback required.");
+    expect(readCase().attempts).toEqual(retained.attempts);
+    const retryReply = "Retry with the previously clarified requirements.";
+    comments.push({ ...previousRefinement, id: 5, body: retryReply, created_at: "2026-01-05", updated_at: "2026-01-05" });
+    comments.push({ ...previousRefinement, id: 6, body: "After approval", created_at: "2026-01-07", updated_at: "2026-01-07" });
+    await expect(exam.action(issue.number, "dispatch")).resolves.toMatchObject({ runId: expect.any(String) });
+    const job = live.claimProbe("execute")!.job;
+    expect(job.tokens).toBe(300000);
+    expect(job.instructions).toContain(ownerAnswer + "\n" + retryReply);
+    expect(job.instructions).not.toContain("/refine");
+    expect(job.instructions).not.toContain("After approval");
+    const saved = readCase();
+    expect(saved.attempts).toHaveLength(3);
+    expect(saved.attempts.slice(0, 2)).toEqual(retained.attempts);
+    expect(saved.refinement).toEqual(retained.refinement);
+
+    live.cancel(job.taskId);
+    saved.attempts[2].status = "stuck";
+    saveCase(saved);
+    issue.labels = [{ name: "Approved" }];
+    event.id++;
+    await expect(exam.action(issue.number, "dispatch")).rejects.toThrow("Exam retry limit reached.");
+    expect(gh.git).toHaveBeenCalledTimes(1);
+  } finally {
+    await live.close();
+    ledger.db.close();
+    rmSync(repo, { recursive: true, force: true });
+  }
 });

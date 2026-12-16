@@ -121,6 +121,20 @@ type Case = {
   };
   refinement?: { stamp: string; issueHash: string };
 };
+function dispatchInstructions(spec: Spec, feedback?: string) {
+  const instructions = [
+    spec.what,
+    "Constraints: " + spec.constraints,
+    "Acceptance: " + spec.acceptance.join("; "),
+    "Files: " + spec.paths.join(", "),
+    "Feedback: " + (feedback ?? ""),
+    "Return done, question, or stuck. Ask before guessing. Never publish changes.",
+  ].join("\n");
+  if (instructions.length > 2500)
+    throw new Conflict("Approved specification exceeds runner scope limit.");
+  return instructions;
+}
+
 const fingerprint = (s: unknown) =>
   createHash("sha256").update(JSON.stringify(s)).digest("hex");
 export function approvedByOwner(
@@ -725,6 +739,16 @@ export class Exam {
         await this.label(i, "Approved", "Building");
         return { manual: true };
       }
+      const feedback = this.live.localEnabled
+        ? [
+            a?.review && a.review.submitted_at <= edge.created_at ? a.review.body : undefined,
+            ...comments.filter((comment) =>
+              comment.user.id === this.gh.operator && comment.user.type === "User" &&
+              comment.id > specComment.id && comment.updated_at <= edge.created_at
+            ).map((comment) => comment.body),
+          ].filter(Boolean).join("\n")
+        : [a?.review?.body, answer?.body].filter(Boolean).join("\n").slice(0, 500);
+      if (this.live.localEnabled) dispatchInstructions(spec, feedback);
       const prior = c.attempts.findLast((prior) => prior.published);
       const branch = prior ? "issue-" + n : this.gh.base;
       await this.gh.git(this.live.repo, [
@@ -748,28 +772,14 @@ export class Exam {
         status: "queued",
         taskId: "LIVE-" + randomUUID(),
         answer: answer?.updated_at,
-        feedback: [a?.review?.body, answer?.body]
-          .filter(Boolean)
-          .join("\n")
-          .slice(0, 500),
+        feedback,
       };
       c.attempts.push(attempt);
       this.save(c);
     }
     let task = this.live.state.tasks.find((t) => t.id === attempt.taskId);
     if (!task) {
-      const instructions = [
-        attempt.spec.what,
-        "Constraints: " + attempt.spec.constraints,
-        "Acceptance: " + attempt.spec.acceptance.join("; "),
-        "Files: " + attempt.spec.paths.join(", "),
-        "Feedback: " + (attempt.feedback ?? ""),
-        "Return done, question, or stuck. Ask before guessing. Never publish changes.",
-      ].join("\n");
-      if (instructions.length > 2500)
-        throw new Conflict(
-          "Approved specification exceeds runner scope limit.",
-        );
+      const instructions = dispatchInstructions(attempt.spec, attempt.feedback);
       task = await this.live.create(
         {
           title: i.title.slice(0, 96),
