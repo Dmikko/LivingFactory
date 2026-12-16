@@ -185,7 +185,7 @@ it("stops a running adapter on cancellation, connection loss, expiry and budget"
               verification: { file: "queue.test.mjs", tests: 1, passed: 1, exitCode: 0 } });
             return;
           }
-          if (mode === "budget") update({ totalTokens: 32001 });
+          if (mode === "budget") update({ totalTokens: run.tokenLimit! + 1 });
           if (mode === "cancel") live.cancel(task.id);
           if (!signal.aborted)
             await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
