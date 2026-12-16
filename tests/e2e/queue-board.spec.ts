@@ -127,6 +127,78 @@ test("shows full capacity and reopens a slot when the oldest task finishes", asy
   ]);
 });
 
+test("undo restores the latest task once and refreshes the queue", async ({ page }, testInfo) => {
+  const title = page.getByRole("textbox", { name: "Task title" });
+  const add = page.getByRole("button", { name: "Add task" });
+  const finish = page.getByRole("button", { name: "Finish next task" });
+  const undo = page.getByRole("button", { name: "Undo last task" });
+  const items = page.getByRole("listitem");
+  const capacity = page.locator("#capacity");
+
+  await expect(undo).toBeDisabled();
+  for (const name of ["Review", "Build", "Test", "Pack", "Ship"]) {
+    await title.fill(name);
+    await add.click();
+  }
+  await finish.click();
+  await expect(undo).toBeEnabled();
+  await title.fill("Document");
+  await add.click();
+  await expect(undo).toBeDisabled();
+  await finish.click();
+  await expect(undo).toBeEnabled();
+  await undo.click();
+
+  await expect(items).toHaveText([
+    "Build — Next — Est. wait: 0 min",
+    "Test — Waiting — Est. wait: 5 min",
+    "Pack — Waiting — Est. wait: 10 min",
+    "Ship — Waiting — Est. wait: 15 min",
+    "Document — Waiting — Est. wait: 20 min",
+  ]);
+  for (const position of [1, 2, 3, 4, 5]) {
+    await expect(items.nth(position - 1)).toHaveAttribute("value", String(position));
+  }
+  await expect(capacity).toHaveText("Capacity: 5/5 — Queue full");
+  await expect(page.getByRole("status")).toHaveText("5 tasks waiting");
+  await expect(add).toBeDisabled();
+  await expect(undo).toBeDisabled();
+  await expect(finish).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath("queue-undo-desktop.png") });
+});
+
+test("cancelled clear preserves undo history and confirmed clear and reload reset it", async ({ page }) => {
+  const title = page.getByRole("textbox", { name: "Task title" });
+  const finish = page.getByRole("button", { name: "Finish next task" });
+  const undo = page.getByRole("button", { name: "Undo last task" });
+  const clear = page.getByRole("button", { name: "Clear queue" });
+  const items = page.getByRole("listitem");
+
+  for (const name of ["Review", "Build"]) {
+    await title.fill(name);
+    await title.press("Enter");
+  }
+  await finish.click();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await clear.click();
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect(items.first()).toHaveText("Review — Next — Est. wait: 0 min");
+
+  await finish.click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await clear.click();
+  await expect(items).toHaveCount(0);
+  await expect(undo).toBeDisabled();
+
+  await title.fill("Ship");
+  await title.press("Enter");
+  await finish.click();
+  await expect(undo).toBeEnabled();
+  await page.reload();
+  await expect(undo).toBeDisabled();
+});
+
 test("renders task titles as literal text on a narrow screen", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const title = page.getByRole("textbox", { name: "Task title" });

@@ -9,7 +9,11 @@ export function queueText(count) {
 
 export function createQueue() {
   const tasks = [];
+  let lastFinished;
   return {
+    get canUndo() {
+      return lastFinished !== undefined && tasks.length < QUEUE_CAPACITY;
+    },
     get tasks() {
       return [...tasks];
     },
@@ -28,10 +32,19 @@ export function createQueue() {
       return true;
     },
     finishNext() {
-      return tasks.shift();
+      const task = tasks.shift();
+      if (task !== undefined) lastFinished = task;
+      return task;
+    },
+    undoLast() {
+      if (lastFinished === undefined || tasks.length >= QUEUE_CAPACITY) return false;
+      tasks.unshift(lastFinished);
+      lastFinished = undefined;
+      return true;
     },
     clear() {
       tasks.length = 0;
+      lastFinished = undefined;
     },
   };
 }

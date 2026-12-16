@@ -80,6 +80,47 @@ test("finishing an empty queue leaves it empty", () => {
   assert.deepEqual(queue.entries, []);
 });
 
+test("undo restores only the latest finished task to the front", () => {
+  const queue = createQueue();
+  assert.equal(queue.canUndo, false);
+  assert.equal(queue.undoLast(), false);
+  for (const title of ["Review", "Build", "Ship"]) queue.add(title);
+
+  queue.finishNext();
+  queue.finishNext();
+  assert.equal(queue.canUndo, true);
+  assert.equal(queue.undoLast(), true);
+  assert.equal(queue.canUndo, false);
+  assert.equal(queue.undoLast(), false);
+  assert.deepEqual(queue.entries, [
+    { title: "Build", position: 1, status: "Next", estimatedWaitMinutes: 0 },
+    { title: "Ship", position: 2, status: "Waiting", estimatedWaitMinutes: 5 },
+  ]);
+});
+
+test("undo respects capacity and clear discards the saved task", () => {
+  const queue = createQueue();
+  queue.add("Review");
+  queue.finishNext();
+  assert.equal(queue.finishNext(), undefined);
+  assert.equal(queue.canUndo, true);
+  assert.equal(queue.undoLast(), true);
+
+  queue.finishNext();
+  const titles = ["Build", "Test", "Pack", "Ship", "Document"];
+  for (const title of titles) queue.add(title);
+  assert.equal(queue.canUndo, false);
+  assert.equal(queue.undoLast(), false);
+  assert.deepEqual(queue.tasks, titles);
+
+  queue.finishNext();
+  assert.equal(queue.canUndo, true);
+  queue.clear();
+  assert.equal(queue.canUndo, false);
+  assert.equal(queue.undoLast(), false);
+  assert.deepEqual(queue.tasks, []);
+});
+
 test("clears every task and restores all capacity for a new FIFO queue", () => {
   const queue = createQueue();
   for (const title of ["Review", "Build", "Review", "Test", "Ship"]) {
