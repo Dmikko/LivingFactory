@@ -50,7 +50,7 @@ export function gateway(c: GatewayConfig, transport: typeof fetch = fetch) {
   )
     throw Error("Missing gateway configuration.");
   const app = Fastify({
-    bodyLimit: 32768,
+    bodyLimit: c.runnerProbes ? 768 * 1024 : 32768,
     logger: serviceLogger,
   });
   const sessions = new Map<string, number>(),
@@ -121,6 +121,8 @@ export function gateway(c: GatewayConfig, transport: typeof fetch = fetch) {
       )
     )
       return;
+    if (c.runnerProbes && req.url !== "/api/runner/result" &&
+        Number(req.headers["content-length"]) > 32768) return reply.code(413).send();
     if (runnerRoute(req.method, req.url)) {
       if (o !== undefined || !req.headers.authorization?.startsWith("Bearer "))
         return reply.code(401).send();
@@ -274,7 +276,7 @@ export function gateway(c: GatewayConfig, transport: typeof fetch = fetch) {
           0,
           150,
         );
-      const t = setTimeout(stop, 15000);
+      const t = setTimeout(stop, probe ? 30000 : 15000);
       try {
         const r = await transport(c.core + req.url, {
           method: req.method,

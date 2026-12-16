@@ -152,7 +152,11 @@ async function localFile(root: string, name: string) {
     await handle.close();
   }
 }
-export async function snapshot(repo: string, run: Execution) {
+export function reviewableFile(path: string, bytes: Buffer) {
+  return safePath(path) && !sensitive.test(path) && !omission(bytes);
+}
+
+export async function snapshot(repo: string, run: Execution, targetBase?: string) {
   if (!/^[a-f0-9-]{36}$/.test(run.id) || !oid.test(run.base))
     throw new ReviewError("Invalid execution identity.");
   const { worktree, branch } = worktreeFor(repo, run.id);
@@ -173,7 +177,7 @@ export async function snapshot(repo: string, run: Execution) {
       )
   )
     throw new ReviewError("Execution worktree identity changed.");
-  const target = await baseCommit(repo);
+  const target = targetBase ?? await baseCommit(repo);
   const start = run.followUp?.sourceCommit ?? run.base;
   const paths = await changedFiles(root, start);
   if (paths.length > 96)
@@ -267,6 +271,7 @@ export async function retainRevision(
   run: Execution,
   s: ReviewSnapshot,
   sourceCommit?: string,
+  stillReserved?: () => void,
 ) {
   if (!s.eligible)
     throw new ReviewError("A complete reviewable snapshot is required.");
@@ -319,6 +324,7 @@ export async function retainRevision(
     )
       throw new ReviewError("Revision reference mismatch.");
   }
+  stillReserved?.();
   ledger.db
     .prepare(
       "INSERT INTO revisions(revision,task_id,run_id,parent,source_commit,snapshot,created) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",

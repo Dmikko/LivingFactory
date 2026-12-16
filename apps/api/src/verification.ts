@@ -105,7 +105,7 @@ export async function verifyIntegration(
     });
     const steps: [string, string[]][] = [];
     if (run.verification)
-      steps.push(["Agent test", ["node", "--test", run.verification.file]]);
+      steps.push(["Agent test", ["node", "--test", "--test-reporter=tap", run.verification.file]]);
     for (const test of new Set(previousTests))
       if (test !== run.verification?.file)
         steps.push(["Predecessor test " + test, ["node", "--test", test]]);
@@ -123,6 +123,15 @@ export async function verifyIntegration(
         ["exec", "--workdir", "/work/tree", container, ...args],
         180000,
       );
+      if (label === "Agent test" && run.local) {
+        const count = (field: string) => {
+          const values = receipt.stdout.split(/\r?\n/).filter(line => line.startsWith("# " + field + " "));
+          return values.length === 1 ? Number(values[0].split(" ")[2]) : NaN;
+        };
+        if (count("tests") !== run.verification?.tests || count("pass") !== run.verification?.passed ||
+            count("fail") !== 0 || count("pass") < 1)
+          throw Error("Independent test counts do not match the submission.");
+      }
       if (
         label.startsWith("Acceptance example ") &&
         !examplePassed(receipt.stdout)

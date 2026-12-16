@@ -203,6 +203,7 @@ export interface RemoteRun {
 export * from "./runner.ts";
 
 export interface Execution {
+  local?: import("./runner.ts").LocalExecution;
   probe?: import("./runner.ts").LocalProbe;
   remote?: RemoteRun;
   examResult?: { kind: "done" | "question" | "stuck"; message: string };

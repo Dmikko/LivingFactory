@@ -20,14 +20,14 @@ export const examJob = z.strictObject({
 }).refine((job) => job.paths.includes(job.testFile) && new Set(job.paths).size === job.paths.length);
 export type ExamJob = z.infer<typeof examJob>;
 
-export const claimRequest = z.strictObject({ kind: z.literal("probe") });
+export const claimRequest = z.strictObject({ kind: z.enum(["probe", "execute"]) });
 export const reservation = z.strictObject({
   runId: z.uuid(),
   lease: z.uuid(),
   approval: digest,
 });
 export const claimedJob = reservation.extend({
-  kind: z.literal("probe"),
+  kind: z.enum(["probe", "execute"]),
   base: z.string().regex(/^[a-f0-9]{40}$/),
   specHash: digest,
   job: examJob,
@@ -55,4 +55,48 @@ export interface LocalProbe {
   expires?: number;
   receipt?: string;
   outcome?: ProbeResult["outcome"];
+}
+
+const observed = z.int().nonnegative();
+export const localUsage = z.strictObject({
+  totalTokens: observed.optional(),
+  inputTokens: observed.optional(),
+  outputTokens: observed.optional(),
+  cachedInputTokens: observed.optional(),
+  toolCalls: observed.optional(),
+  toolFailures: observed.optional(),
+  transportRetries: observed.optional(),
+});
+const testReport = z.strictObject({
+  file: examPath, tests: observed, passed: observed, exitCode: z.int(),
+});
+const report = z.strictObject({
+  message: z.string().min(1).max(1600),
+  usage: localUsage,
+  base: z.string().regex(/^[a-f0-9]{40}$/),
+  specHash: digest,
+});
+export const localReport = z.discriminatedUnion("kind", [
+  report.extend({
+    kind: z.literal("done"),
+    verification: testReport,
+    revision: digest,
+    tree: z.string().regex(/^[a-f0-9]{40}$/),
+    files: z.array(z.strictObject({
+      path: examPath,
+      content: z.base64().max(174764),
+    })).min(1).max(12),
+  }),
+  report.extend({
+    kind: z.enum(["question", "stuck", "interrupted"]),
+    verification: testReport.optional(),
+  }),
+]);
+export const localResult = reservation.extend({ report: localReport, checksum: digest });
+export const runnerResult = z.union([probeResult, localResult]);
+export type LocalReport = z.infer<typeof localReport>;
+export type LocalResult = z.infer<typeof localResult>;
+export interface LocalExecution extends Omit<LocalProbe, "outcome"> {
+  outcome?: LocalReport["kind"];
+  source?: string;
 }

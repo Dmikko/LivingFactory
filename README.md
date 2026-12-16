@@ -37,6 +37,27 @@ attempt. A 30-second reservation renews only until the original deadline.
 An acknowledged probe ends as interrupted, with a retained receipt and no revision.
 It cannot publish a PR. Keep this mode off for real deliveries.
 
+### Local Basic B
+
+Set `FACTORY_LOCAL_EXECUTION=1` on Core and its gateway for the selected
+staging issue in feedback mode. Turn off exam Actions and transport probe mode
+for that issue. Configure the same separate runner token file on Core and the
+laptop. Prepare the laptop checkout so it already contains the approved base
+commit, then start `npm run runner -- --execute`. The laptop runner opens only
+outbound connections. A lost lease ends the attempt without reassignment.
+
+Core owns the candidate and runs `living-factory-verifier:m3` on a trusted
+Docker engine with access to the Core verifier bundle. Candidate containers
+receive the read-only bundle and run without network access or credentials.
+Core requires passing checks on the reconstructed commit before LF-04
+can publish. Local submissions support additions and edits to in-scope
+regular text files. App Server token counters can lag provider usage.
+
+To exercise the offline flow, set `LF_DOCKER_FIXTURE=1` and run
+`npm test -- tests/local-execution.test.ts` with the verifier image available.
+The fixture uses loopback HTTP, two temporary Git checkouts, a simulated agent
+and simulated GitHub calls.
+
 ## Verification
 
 | Command | Coverage |
@@ -55,11 +76,11 @@ The protected Netlify Hub uses GitHub operator sign-in through the Oracle gatewa
 
 ## Local Live coding
 
-Click **Demo mode** in the header to switch views, or select **Live · Codex** when creating a task. Enter the coding scope and an optional repository-relative Node test file. Review the base commit, scope, verification command and token threshold in the inspector. **Approve start** authorizes that exact attempt. Creating the task or requesting a retry leaves it pending.
+Click **Demo mode** in the header to switch views, or select **Live ï¿½ Codex** when creating a task. Enter the coding scope and an optional repository-relative Node test file. Review the base commit, scope, verification command and token threshold in the inspector. **Approve start** authorizes that exact attempt. Creating the task or requesting a retry leaves it pending.
 
 The server uses the pinned official Codex App Server with your existing local Codex login. If sign-in is required, run `npx --no-install codex login` from the repository on the machine hosting the Hub. Windows uses the native MXC sandbox. To use an already provisioned elevated sandbox, set `FACTORY_WINDOWS_SANDBOX=elevated` and restart. See the [official Windows sandbox guide](https://developers.openai.com/codex/windows/) for the compatibility probe and provisioning instructions.
 
-One Live attempt can run at a time. The runner branches from the reviewed commit into `.cache/worktrees/<run-id>`. Published activity includes observed tool lifecycles, exit codes, thread and turn IDs, changed paths and the independent Node test result. **Cancel run** stops the attempt. Review retained changes with `git -C "<worktree>" status --short` and open the files from the inspector’s worktree path. Integration with the main branch is a separate human decision.
+One Live attempt can run at a time. The runner branches from the reviewed commit into `.cache/worktrees/<run-id>`. Published activity includes observed tool lifecycles, exit codes, thread and turn IDs, changed paths and the independent Node test result. **Cancel run** stops the attempt. Review retained changes with `git -C "<worktree>" status --short` and open the files from the inspectorï¿½s worktree path. Integration with the main branch is a separate human decision.
 
 ## Local persistence and limits
 

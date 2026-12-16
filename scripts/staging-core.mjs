@@ -36,10 +36,12 @@ const remote = process.env.FACTORY_ACTIONS_TAG
   : undefined;
 const live = new LiveFactory(ledger, required("FACTORY_REPO"), undefined, undefined, false, remote);
 const probe = process.env.FACTORY_RUNNER_PROBE === "1";
-if (probe && (examActions || refinementMode !== "feedback"))
-  throw Error("Runner probes require feedback mode and disabled exam Actions.");
-const runnerToken = probe ? secret("FACTORY_RUNNER_TOKEN") : undefined;
-const hub = api(ledger.demo(), 6500, { ledger, live }, token, runnerToken);
+const local = process.env.FACTORY_LOCAL_EXECUTION === "1";
+if (probe && local) throw Error("Choose either probe or execution.");
+if ((probe || local) && (examActions || refinementMode !== "feedback"))
+  throw Error("Local jobs require feedback mode and disabled exam Actions.");
+const runnerToken = probe || local ? secret("FACTORY_RUNNER_TOKEN") : undefined;
+const hub = api(ledger.demo(), 6500, { ledger, live }, token, runnerToken, local);
 if (refinementMode) {
   if (!["fixture", "once", "feedback", "manual"].includes(refinementMode))
     throw Error("Invalid staging refinement mode.");
@@ -59,7 +61,7 @@ if (refinementMode) {
       installation: required("GITHUB_INSTALLATION_ID"),
       pem: secret("GITHUB_PRIVATE_KEY"),
       intakeOnly: true,
-      stagingDispatch: examActions || probe,
+      stagingDispatch: examActions || probe || local,
       stagingManual: examManual,
     }),
     undefined,
@@ -81,7 +83,7 @@ if (refinementMode) {
     }
   }
   const internal = stagingRefinement(
-    exam, issue, automation, examManual ? "manual" : examActions || probe,
+    exam, issue, automation, examManual ? "manual" : examActions || probe || local,
   );
   hub.addHook("preClose", () => internal.close());
   await internal.listen({ host: address, port: 8082 });

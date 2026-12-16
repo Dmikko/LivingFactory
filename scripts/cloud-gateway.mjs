@@ -4,7 +4,7 @@ const app = gateway({
   origin: required("FACTORY_WEB_ORIGIN"),
   api: required("FACTORY_API_ORIGIN"),
   core: required("FACTORY_CORE_URL"),
-  runnerProbes: process.env.FACTORY_RUNNER_PROBE === "1",
+  runnerProbes: process.env.FACTORY_RUNNER_PROBE === "1" || process.env.FACTORY_LOCAL_EXECUTION === "1",
   coreToken: secret("FACTORY_CORE_TOKEN"),
   clientId: required("GITHUB_CLIENT_ID"),
   clientSecret: secret("GITHUB_CLIENT_SECRET"),
