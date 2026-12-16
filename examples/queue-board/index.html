@@ -18,6 +18,7 @@
     <p>Estimates assume a fixed 5 minutes per preceding task. Actual wait times may vary.</p>
     <ol aria-label="Waiting tasks"></ol>
     <button id="finish" type="button" disabled>Finish next task</button>
+    <button id="clear" type="button" disabled>Clear queue</button>
   </main>
 
   <script type="module">
@@ -31,6 +32,7 @@
     const output = document.querySelector("output");
     const list = document.querySelector("ol");
     const finish = document.querySelector("#finish");
+    const clear = document.querySelector("#clear");
 
     function renderQueue() {
       const entries = queue.entries;
@@ -49,6 +51,7 @@
       capacity.textContent = full ? `${usage} — Queue full` : usage;
       add.disabled = full;
       finish.disabled = count === 0;
+      clear.disabled = count === 0;
     }
 
     form.addEventListener("submit", (event) => {
@@ -62,6 +65,13 @@
     finish.addEventListener("click", () => {
       queue.finishNext();
       renderQueue();
+    });
+
+    clear.addEventListener("click", () => {
+      if (!window.confirm("Clear all tasks?")) return;
+      queue.clear();
+      renderQueue();
+      title.focus();
     });
 
     renderQueue();

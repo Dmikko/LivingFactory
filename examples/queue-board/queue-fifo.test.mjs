@@ -79,3 +79,29 @@ test("finishing an empty queue leaves it empty", () => {
   assert.deepEqual(queue.tasks, []);
   assert.deepEqual(queue.entries, []);
 });
+
+test("clears every task and restores all capacity for a new FIFO queue", () => {
+  const queue = createQueue();
+  for (const title of ["Review", "Build", "Review", "Test", "Ship"]) {
+    assert.equal(queue.add(title), true);
+  }
+  assert.equal(queue.add("Pack"), false);
+
+  queue.clear();
+  queue.clear();
+  assert.deepEqual(queue.tasks, []);
+  assert.deepEqual(queue.entries, []);
+  assert.equal(queue.finishNext(), undefined);
+
+  for (const title of ["Pack", "Test", "Pack", "Build", "Ship"]) {
+    assert.equal(queue.add(title), true);
+  }
+  assert.deepEqual(queue.entries[0], {
+    title: "Pack",
+    position: 1,
+    status: "Next",
+    estimatedWaitMinutes: 0,
+  });
+  assert.equal(queue.finishNext(), "Pack");
+  assert.deepEqual(queue.tasks, ["Test", "Pack", "Build", "Ship"]);
+});
