@@ -121,6 +121,31 @@ test("undo respects capacity and clear discards the saved task", () => {
   assert.deepEqual(queue.tasks, []);
 });
 
+test("removes one waiting duplicate by position and preserves FIFO and Undo", () => {
+  const queue = createQueue();
+  for (const title of ["Finished", "Review", "Build", "Review", "Test"]) queue.add(title);
+  assert.equal(queue.finishNext(), "Finished");
+  assert.equal(queue.add("Review"), true);
+  assert.equal(queue.canUndo, false);
+
+  for (const position of [0, 1, 2.5, 6, NaN]) {
+    assert.equal(queue.removeWaiting(position), false);
+  }
+  assert.deepEqual(queue.tasks, ["Review", "Build", "Review", "Test", "Review"]);
+  assert.equal(queue.removeWaiting(5), true);
+  assert.deepEqual(queue.entries, [
+    { title: "Review", position: 1, status: "Next", estimatedWaitMinutes: 0 },
+    { title: "Build", position: 2, status: "Waiting", estimatedWaitMinutes: 5 },
+    { title: "Review", position: 3, status: "Waiting", estimatedWaitMinutes: 10 },
+    { title: "Test", position: 4, status: "Waiting", estimatedWaitMinutes: 15 },
+  ]);
+  assert.equal(queue.canUndo, true);
+  assert.equal(queue.undoLast(), true);
+  assert.equal(queue.canUndo, false);
+  assert.equal(queue.add("Ship"), false);
+  assert.deepEqual(queue.tasks, ["Finished", "Review", "Build", "Review", "Test"]);
+});
+
 test("clears every task and restores all capacity for a new FIFO queue", () => {
   const queue = createQueue();
   for (const title of ["Review", "Build", "Review", "Test", "Ship"]) {
