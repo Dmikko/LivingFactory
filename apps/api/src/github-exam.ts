@@ -126,8 +126,14 @@ export class GitHubExam {
     else this.cached = minted;
     return minted.value;
   }
-  async request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  async request<T>(
+    path: string, method = "GET", body?: unknown, labelTarget?: "pullRequest",
+  ): Promise<T> {
     const route = path.split("?")[0];
+    const prLabel = labelTarget === "pullRequest" &&
+      method === "POST" && /^\/issues\/\d+\/labels$/.test(path);
+    if (labelTarget && !prLabel) throw Error("Unsupported pull request label operation.");
+    const publication = route.startsWith("/pulls") || prLabel;
     const allowed =
       method === "GET"
         ? /^\/(?:issues(?:\/\d+(?:\/(?:comments|events))?)?|pulls(?:\/\d+(?:\/reviews)?)?)$/.test(
@@ -141,14 +147,14 @@ export class GitHubExam {
               /^\/pulls\/\d+$/.test(route) &&
               Object.keys(body ?? {}).join(",") === "body";
     if (!allowed) throw Error("Unsupported exam operation.");
-    if (this.stagingManual && route.startsWith("/pulls") && method !== "GET")
+    if (this.stagingManual && publication && method !== "GET")
       throw Error("Manual staging only reads pull requests.");
     if (!path.startsWith("/") || path.includes("..") || path.includes("\\"))
       throw Error("Invalid GitHub route.");
     const r = await fetch("https://api.github.com/repos/" + this.repo + path, {
       method,
       headers: {
-        Authorization: "Bearer " + (await this.token(route.startsWith("/pulls"))),
+        Authorization: "Bearer " + (await this.token(publication)),
         Accept: "application/vnd.github+json",
         "Content-Type": "application/json",
       },

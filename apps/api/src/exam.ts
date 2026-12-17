@@ -1120,11 +1120,11 @@ export class Exam {
       throw new Conflict("GitHub did not return the exact verified exam PR.");
     a.pr = pr.number;
     this.save(c);
-    if (a.flagged)
-      for (const target of [n, pr.number])
-        await this.gh.request("/issues/" + target + "/labels", "POST", {
-          labels: ["Flagged"],
-        });
+    if (a.flagged) {
+      const flags = { labels: ["Flagged"] };
+      await this.gh.request("/issues/" + n + "/labels", "POST", flags);
+      await this.gh.request("/issues/" + pr.number + "/labels", "POST", flags, "pullRequest");
+    }
     await this.label(i, "Building", "Your QA");
     return { pr: pr.number };
   }

@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { examApproval, examJob, examModel } from "../apps/api/src/actions-exam";
 import { Exam, specification } from "../apps/api/src/exam";
-import type { GitHubExam, Issue, IssueEvent } from "../apps/api/src/github-exam";
+import { GitHubExam, type Issue, type IssueEvent } from "../apps/api/src/github-exam";
 import { Ledger } from "../apps/api/src/ledger";
 import { LiveFactory } from "../apps/api/src/live";
 import { renderTree, retainRevision } from "../apps/api/src/revision";
@@ -127,9 +127,10 @@ async function fixture(outsideScope = false) {
         return pr;
       }
       if (path === "/pulls/17" && (!method || method === "PATCH")) return pr;
-      if (path.endsWith("/labels"))
-        issue.labels.push(...body!.labels!.map((name) => ({ name })));
-      else if (method === "DELETE")
+      if (path.endsWith("/labels")) {
+        for (const name of body!.labels!)
+          if (!issue.labels.some(label => label.name === name)) issue.labels.push({ name });
+      } else if (method === "DELETE")
         issue.labels = issue.labels.filter(({ name }) => name !== decodeURIComponent(path.split("/").at(-1)!));
       else throw Error("Unexpected GitHub request " + path);
     }),
@@ -216,6 +217,81 @@ it("publishes the retained Actions commit once and reconciles a lost PR response
   expect(await next.action(7, "qa")).toEqual({ pr: 17 });
   expect(f.branchHead()).toBe(revision);
   expect(f.prPosts()).toBe(1);
+});
+
+it("reconciles an existing flagged PR with the publication token before Your QA", async () => {
+  const f = await fixture();
+  const labels = new Set<string>();
+  const issueLabels = "/issues/7/labels";
+  const prLabels = "/issues/17/labels";
+  const auth = new GitHubExam({
+    repo: f.github.repo, repoId: 99, operator: f.github.operator, bot: f.github.bot,
+    base: f.github.base, appId: "11", installation: "12", stagingDispatch: true,
+    pem: generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    }).privateKey,
+  });
+  const request = f.github.request.getMockImplementation()!;
+  f.github.request.mockImplementation(async (...args) => {
+    const [path] = args;
+    if (path === prLabels || path.startsWith(issueLabels)) {
+      await auth.request(...args);
+      return;
+    }
+    return request(...args);
+  });
+  let prLabelAvailable = false;
+  const prLabelTokens: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+    const path = new URL(url).pathname;
+    const method = options.method!;
+    const body = options.body ? JSON.parse(String(options.body)) : undefined;
+    if (path === "/app/installations/12/access_tokens") {
+      expect(body.repository_ids).toEqual([99]);
+      const publishing = body.permissions.pull_requests !== undefined;
+      expect(body.permissions).toEqual(publishing
+        ? { contents: "write", pull_requests: "write" }
+        : { issues: "write", contents: "read" });
+      return Response.json({
+        token: publishing ? "publication" : "issue",
+        expires_at: new Date(Date.now() + 600000).toISOString(),
+      });
+    }
+    const token = new Headers(options.headers).get("authorization")!;
+    const route = path.replace("/repos/" + f.github.repo, "");
+    if (route === prLabels && method === "POST") {
+      prLabelTokens.push(token);
+      if (token !== "Bearer publication" || !prLabelAvailable)
+        return Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
+      for (const label of body.labels) labels.add(label);
+      return Response.json([...labels]);
+    }
+    if (!route.startsWith(issueLabels)) throw Error("Unexpected GitHub request " + path);
+    expect(token).toBe("Bearer issue");
+    await request(route, method, body);
+    return new Response(null, { status: 204 });
+  }));
+  try {
+    await f.instance().action(7, "result");
+    await expect(f.instance().action(7, "qa")).rejects.toThrow("GitHub POST failed: 403");
+    expect(f.issue.labels.map(({ name }) => name)).toEqual(["Building", "Flagged"]);
+    expect([...labels]).toEqual([]);
+    expect(f.prPosts()).toBe(1);
+
+    prLabelAvailable = true;
+    expect(await f.restart().action(7, "qa")).toEqual({ pr: 17 });
+    expect(prLabelTokens).toEqual(["Bearer publication", "Bearer publication"]);
+    expect([...labels]).toEqual(["Flagged"]);
+    expect(f.issue.labels.map(({ name }) => name)).toEqual(["Flagged", "Your QA"]);
+    expect(f.branchHead()).toBe(f.head);
+    expect(f.pr.head.sha).toBe(f.head);
+    expect(f.prPosts()).toBe(1);
+    expect(f.github.git.mock.calls.filter(([, args]) => args[0] === "push")).toHaveLength(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("marks Done only after the owner merges the exact verified PR head", async () => {
