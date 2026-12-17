@@ -39,10 +39,24 @@
     function renderQueue() {
       const entries = queue.entries;
       const items = document.createDocumentFragment();
-      for (const { title, position, status, estimatedWaitMinutes } of entries) {
+      for (const { title: taskTitle, position, status, estimatedWaitMinutes } of entries) {
         const item = document.createElement("li");
         item.value = position;
-        item.textContent = `${title} — ${status} — Est. wait: ${estimatedWaitMinutes} min`;
+        const detail = document.createElement("span");
+        detail.textContent = `${taskTitle} — ${status} — Est. wait: ${estimatedWaitMinutes} min`;
+        item.append(detail);
+        if (status === "Waiting") {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.textContent = "Remove";
+          remove.addEventListener("click", () => {
+            if (!queue.removeWaiting(position)) return;
+            renderQueue();
+            const nextRemove = list.children[position - 1]?.querySelector("button");
+            (nextRemove ?? title).focus();
+          });
+          item.append(" ", remove);
+        }
         items.append(item);
       }
       list.replaceChildren(items);

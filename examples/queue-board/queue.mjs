@@ -36,6 +36,11 @@ export function createQueue() {
       if (task !== undefined) lastFinished = task;
       return task;
     },
+    removeWaiting(position) {
+      if (!Number.isInteger(position) || position < 2 || position > tasks.length) return false;
+      tasks.splice(position - 1, 1);
+      return true;
+    },
     undoLast() {
       if (lastFinished === undefined || tasks.length >= QUEUE_CAPACITY) return false;
       tasks.unshift(lastFinished);

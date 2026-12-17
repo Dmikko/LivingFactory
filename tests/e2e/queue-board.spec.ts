@@ -40,21 +40,21 @@ test("updates positions, statuses, and wait estimates through the FIFO queue", a
 
   await title.fill("  Review  ");
   await title.press("Enter");
-  await expect(items).toHaveText(["Review — Next — Est. wait: 0 min"]);
+  await expect(items.locator("span")).toHaveText(["Review — Next — Est. wait: 0 min"]);
   await expect(items.first()).toHaveAttribute("value", "1");
   await expect(count).toHaveText("1 task waiting");
   await expect(finish).toBeEnabled();
 
   await title.fill("Build");
   await add.click();
-  await expect(items).toHaveText([
+  await expect(items.locator("span")).toHaveText([
     "Review — Next — Est. wait: 0 min",
     "Build — Waiting — Est. wait: 5 min",
   ]);
   await expect(items.nth(1)).toHaveAttribute("value", "2");
   await title.fill("Review");
   await add.click();
-  await expect(items).toHaveText([
+  await expect(items.locator("span")).toHaveText([
     "Review — Next — Est. wait: 0 min",
     "Build — Waiting — Est. wait: 5 min",
     "Review — Waiting — Est. wait: 10 min",
@@ -64,7 +64,7 @@ test("updates positions, statuses, and wait estimates through the FIFO queue", a
   await page.screenshot({ path: testInfo.outputPath("queue-desktop.png") });
 
   await finish.click();
-  await expect(items).toHaveText([
+  await expect(items.locator("span")).toHaveText([
     "Build — Next — Est. wait: 0 min",
     "Review — Waiting — Est. wait: 5 min",
   ]);
@@ -72,7 +72,7 @@ test("updates positions, statuses, and wait estimates through the FIFO queue", a
   await expect(items.nth(1)).toHaveAttribute("value", "2");
   await expect(count).toHaveText("2 tasks waiting");
   await finish.click();
-  await expect(items).toHaveText(["Review — Next — Est. wait: 0 min"]);
+  await expect(items.locator("span")).toHaveText(["Review — Next — Est. wait: 0 min"]);
   await expect(items.first()).toHaveAttribute("value", "1");
   await finish.click();
   await expect(items).toHaveCount(0);
@@ -103,28 +103,85 @@ test("shows full capacity and reopens a slot when the oldest task finishes", asy
   await expect(items).toHaveCount(5);
   await page.screenshot({ path: testInfo.outputPath("queue-full.png") });
 
-  const fullQueue = await items.allTextContents();
+  const fullQueue = await items.locator("span").allTextContents();
   await title.fill("Pack");
   await title.press("Enter");
-  await expect(items).toHaveText(fullQueue);
+  await expect(items.locator("span")).toHaveText(fullQueue);
 
   await finish.click();
   await expect(capacity).toHaveText("Capacity: 4/5");
   await expect(count).toHaveText("4 tasks waiting");
   await expect(add).toBeEnabled();
-  await expect(items.first()).toHaveText("Build — Next — Est. wait: 0 min");
+  await expect(items.first().locator("span")).toHaveText("Build — Next — Est. wait: 0 min");
   await expect(items.first()).toHaveAttribute("value", "1");
 
   await add.click();
   await expect(capacity).toHaveText("Capacity: 5/5 — Queue full");
   await expect(add).toBeDisabled();
-  await expect(items).toHaveText([
+  await expect(items.locator("span")).toHaveText([
     "Build — Next — Est. wait: 0 min",
     "Review — Waiting — Est. wait: 5 min",
     "Test — Waiting — Est. wait: 10 min",
     "Ship — Waiting — Est. wait: 15 min",
     "Pack — Waiting — Est. wait: 20 min",
   ]);
+});
+
+test("removes only the selected waiting duplicate and restores capacity and Undo", async ({ page }) => {
+  const title = page.getByRole("textbox", { name: "Task title" });
+  const add = page.getByRole("button", { name: "Add task" });
+  const finish = page.getByRole("button", { name: "Finish next task" });
+  const undo = page.getByRole("button", { name: "Undo last task" });
+  const clear = page.getByRole("button", { name: "Clear queue" });
+  const remove = { name: "Remove", exact: true };
+  const items = page.getByRole("listitem");
+  const details = items.locator("span");
+  const capacity = page.locator("#capacity");
+
+  for (const name of ["Finished", "Review", "Build", "Review", "Test"]) {
+    await title.fill(name);
+    await add.click();
+  }
+  await finish.click();
+  await title.fill("Review");
+  await add.click();
+  await expect(add).toBeDisabled();
+  await expect(undo).toBeDisabled();
+  await expect(items.first().getByRole("button", remove)).toHaveCount(0);
+  for (const index of [1, 2, 3, 4]) {
+    await expect(items.nth(index).getByRole("button", remove)).toBeEnabled();
+  }
+
+  await items.nth(2).getByRole("button", remove).click();
+  await expect(details).toHaveText([
+    "Review — Next — Est. wait: 0 min",
+    "Build — Waiting — Est. wait: 5 min",
+    "Test — Waiting — Est. wait: 10 min",
+    "Review — Waiting — Est. wait: 15 min",
+  ]);
+  for (const position of [1, 2, 3, 4]) {
+    await expect(items.nth(position - 1)).toHaveAttribute("value", String(position));
+  }
+  await expect(items.first().getByRole("button", remove)).toHaveCount(0);
+  await expect(page.getByRole("button", remove)).toHaveCount(3);
+  await expect(page.getByRole("status")).toHaveText("4 tasks waiting");
+  await expect(capacity).toHaveText("Capacity: 4/5");
+  await expect(add).toBeEnabled();
+  await expect(finish).toBeEnabled();
+  await expect(clear).toBeEnabled();
+  await expect(undo).toBeEnabled();
+
+  await undo.click();
+  await expect(details).toHaveText([
+    "Finished — Next — Est. wait: 0 min",
+    "Review — Waiting — Est. wait: 5 min",
+    "Build — Waiting — Est. wait: 10 min",
+    "Test — Waiting — Est. wait: 15 min",
+    "Review — Waiting — Est. wait: 20 min",
+  ]);
+  await expect(capacity).toHaveText("Capacity: 5/5 — Queue full");
+  await expect(add).toBeDisabled();
+  await expect(undo).toBeDisabled();
 });
 
 test("undo restores the latest task once and refreshes the queue", async ({ page }, testInfo) => {
@@ -149,7 +206,7 @@ test("undo restores the latest task once and refreshes the queue", async ({ page
   await expect(undo).toBeEnabled();
   await undo.click();
 
-  await expect(items).toHaveText([
+  await expect(items.locator("span")).toHaveText([
     "Build — Next — Est. wait: 0 min",
     "Test — Waiting — Est. wait: 5 min",
     "Pack — Waiting — Est. wait: 10 min",
@@ -183,7 +240,7 @@ test("cancelled clear preserves undo history and confirmed clear and reload rese
   await clear.click();
   await expect(undo).toBeEnabled();
   await undo.click();
-  await expect(items.first()).toHaveText("Review — Next — Est. wait: 0 min");
+  await expect(items.first().locator("span")).toHaveText("Review — Next — Est. wait: 0 min");
 
   await finish.click();
   page.once("dialog", (dialog) => dialog.accept());
@@ -207,7 +264,7 @@ test("renders task titles as literal text on a narrow screen", async ({ page }, 
   await title.press("Enter");
 
   const item = page.getByRole("listitem");
-  await expect(item).toHaveText(`${markup} — Next — Est. wait: 0 min`);
+  await expect(item.locator("span")).toHaveText(`${markup} — Next — Est. wait: 0 min`);
   await expect(item.locator("strong")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("queue-mobile.png") });
 
@@ -232,7 +289,7 @@ test("clears a full queue only after confirmation and refreshes the UI", async (
     await title.fill(name);
     await add.click();
   }
-  const fullQueue = await items.allTextContents();
+  const fullQueue = await items.locator("span").allTextContents();
   await expect(clear).toBeEnabled();
 
   const dismiss = page.waitForEvent("dialog").then(async (dialog) => {
@@ -241,7 +298,7 @@ test("clears a full queue only after confirmation and refreshes the UI", async (
   });
   await Promise.all([dismiss, clear.click()]);
 
-  await expect(items).toHaveText(fullQueue);
+  await expect(items.locator("span")).toHaveText(fullQueue);
   await expect(count).toHaveText("5 tasks waiting");
   await expect(capacity).toHaveText("Capacity: 5/5 — Queue full");
   await expect(add).toBeDisabled();
@@ -264,7 +321,7 @@ test("clears a full queue only after confirmation and refreshes the UI", async (
 
   await title.fill("Pack");
   await title.press("Enter");
-  await expect(items).toHaveText(["Pack — Next — Est. wait: 0 min"]);
+  await expect(items.locator("span")).toHaveText(["Pack — Next — Est. wait: 0 min"]);
   await expect(items.first()).toHaveAttribute("value", "1");
   await expect(count).toHaveText("1 task waiting");
   await expect(capacity).toHaveText("Capacity: 1/5");
