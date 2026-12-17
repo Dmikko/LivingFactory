@@ -24,21 +24,29 @@ const source = "examples/queue-board/local.mjs";
 const owner = { id: 9, type: "User" };
 
 // Explicit opt-in. A verifier running the candidate's tests never starts nested Docker.
-it.runIf(process.env.LF_DOCKER_FIXTURE === "1")("verifies the exact offline revision before simulated PR creation", async () => {
+it.runIf(process.env.LF_DOCKER_FIXTURE === "1")("verifies and reconciles the exact offline revision through Done", async () => {
   const root = mkdtempSync(join(tmpdir(), "lf-e2e-"));
-  const repo = join(root, "core"), laptop = join(root, "laptop");
+  const repo = join(root, "core"), laptop = join(root, "laptop"), remote = join(root, "mock-github.git");
   git(root, "clone", "--no-hardlinks", "--quiet", process.cwd(), repo);
   git(repo, "remote", "remove", "origin");
-  git(repo, "branch", "-M", "trunk");
+  git(repo, "switch", "-C", "trunk");
   git(root, "clone", "--no-hardlinks", "--quiet", repo, laptop);
   git(laptop, "remote", "remove", "origin");
   const base = git(repo, "rev-parse", "HEAD");
+  git(root, "clone", "--bare", "--no-hardlinks", "--quiet", repo, remote);
   const issue: Issue = { id: 101, number: 1, title: "Queue fixture", body: "Count entries",
     user: owner, state: "open", labels: [{ name: "Ideas" }] };
   const comments: Comment[] = [];
-  let head = "", prs = 0;
+  let head = "", prs = 0, pushes = 0, servePullDetail = false;
+  type FixturePr = {
+    number: number; state: "open" | "closed"; user: { id: number; type: string };
+    head: { ref: string; sha: string; repo: { full_name: string } };
+    base: { ref: string; repo: { full_name: string } };
+    merged_at?: string; merged_by?: { id: number; type: string };
+  };
+  let pr: FixturePr | undefined;
   const gh = {
-    repo: "owner/test", operator: 9, bot: 10, base: "trunk", remote: repo,
+    repo: "owner/test", operator: 9, bot: 10, base: "trunk", remote,
     issue: async () => issue,
     comments: async () => comments,
     events: async () => [{ id: 72, event: "labeled", actor: owner,
@@ -47,13 +55,25 @@ it.runIf(process.env.LF_DOCKER_FIXTURE === "1")("verifies the exact offline revi
       comments.push({ id: comments.length + 1, body: "<!-- lf:" + tag + " -->\n" + body,
         user: { id: 10 }, created_at: "2026-01-01", updated_at: "2026-01-01" });
     },
-    pages: async () => [],
-    git: async (_cwd: string, args: string[]) => {
-      if (args[0] === "fetch") return git(repo, "fetch", "--no-tags", ".", "refs/heads/trunk");
-      expect(args[0]).toBe("push");
-      head = args[2].split(":")[0]; // Capture intent. No git push.
+    pages: async (path: string) => {
+      if (path === "/pulls?state=all&head=owner%3Aissue-1&base=trunk") return pr ? [pr] : [];
+      if (path === "/pulls/2/reviews") return [];
+      throw Error("Unexpected paginated request " + path);
     },
-    request: async (path: string, method: string, data?: { labels?: string[]; body?: string }) => {
+    git: async (cwd: string, args: string[]) => {
+      expect(args[args[0] === "fetch" ? 2 : 1]).toBe(remote);
+      const output = git(cwd, ...args);
+      if (args[0] === "push") {
+        pushes++;
+        head = git(remote, "rev-parse", "refs/heads/issue-1");
+      }
+      return output;
+    },
+    request: async (path: string, method = "GET", data?: { labels?: string[]; body?: string }) => {
+      if (path === "/pulls/2" && method === "GET") {
+        if (!servePullDetail) throw Error("Mock GET /pulls/2 is missing");
+        return pr;
+      }
       if (path.endsWith("/labels")) issue.labels.push(...data!.labels!.map(name => ({ name })));
       else if (method === "DELETE")
         issue.labels = issue.labels.filter(l => l.name !== decodeURIComponent(path.split("/").at(-1)!));
@@ -61,9 +81,10 @@ it.runIf(process.env.LF_DOCKER_FIXTURE === "1")("verifies the exact offline revi
         expect(data!.body).not.toContain("Actions run");
         expect(data!.body).toContain("Independent verification at " + head);
         prs++;
-        return { number: 2, state: "open", user: { id: 10, type: "Bot" },
+        pr = { number: 2, state: "open", user: { id: 10, type: "Bot" },
           head: { ref: "issue-1", sha: head, repo: { full_name: "owner/test" } },
           base: { ref: "trunk", repo: { full_name: "owner/test" } } };
+        return pr;
       } else throw Error("Unexpected request");
     },
   };
@@ -73,10 +94,10 @@ it.runIf(process.env.LF_DOCKER_FIXTURE === "1")("verifies the exact offline revi
   const exam = new Exam(ledger, live, gh as unknown as GitHubExam, async (cwd, run, record, commit, ref) =>
     verifyIntegration(cwd, run, check => { console.log(check); record(check); }, commit, ref));
   const lf = stagingRefinement(exam, 1, internal, true);
-  const action = async (op: string) => {
+  const action = async (op: string, status = 200) => {
     const response = await lf.inject({ method: "POST", url: "/v1/issues/1/" + op,
       headers: { authorization: "Bearer " + internal }, payload: {} });
-    expect(response.statusCode, response.body).toBe(200);
+    expect(response.statusCode, response.body).toBe(status);
     return response.json();
   };
   try {
@@ -138,13 +159,41 @@ it.runIf(process.env.LF_DOCKER_FIXTURE === "1")("verifies the exact offline revi
       { ...run, verification: { ...run.verification!, tests: 2, passed: 2 } },
       () => {}, run.local!.source!, "refs/factory/revisions/" + run.revisionId);
     expect(rejected).toBe(false);
-    await action("result");
+    expect(await action("result")).toEqual({ pending: true });
     await exam.close();
-    await action("qa");
+    expect(await action("result")).toEqual({ status: "verified" });
+    expect(await action("qa")).toEqual({ pr: 2 });
     expect(head).toBe(run.local!.source);
+    expect(git(remote, "rev-parse", "refs/heads/issue-1")).toBe(head);
     expect(prs).toBe(1);
+    expect(pushes).toBe(1);
     expect(issue.labels.map(l => l.name)).toEqual(["Your QA"]);
-    console.log("Verified local candidate", head, run.revisionId);
+    expect(await action("qa")).toEqual({ skip: true });
+
+    if (!pr) throw Error("Mock PR was not created");
+    pr.state = "closed";
+    pr.merged_at = "2026-02-02T00:00:00Z";
+    pr.merged_by = owner;
+    await expect(exam.action(1, "qa")).rejects.toThrow("Mock GET /pulls/2 is missing");
+    expect(await action("qa", 409)).toEqual({
+      error: "Refinement deferred. Check issue state, input and service configuration.",
+    });
+
+    servePullDetail = true;
+    pr.merged_by = { id: 99, type: "User" };
+    await expect(exam.action(1, "qa")).rejects.toThrow("The operator must merge");
+    pr.merged_by = owner;
+    pr.head.sha = base;
+    await expect(exam.action(1, "qa")).rejects.toThrow("does not match the verified issue branch");
+    expect(issue.labels.map(l => l.name)).toEqual(["Your QA"]);
+    pr.head.sha = head;
+    git(remote, "update-ref", "refs/heads/trunk", head, base);
+    expect(await action("qa")).toEqual({ done: true });
+    expect(issue.labels.map(l => l.name)).toEqual(["Done"]);
+    expect(await action("qa")).toEqual({ skip: true });
+    expect(prs).toBe(1);
+    expect(pushes).toBe(1);
+    console.log("Verified local candidate through Done", head, run.revisionId);
   } finally {
     await exam.close();
     await lf.close();
