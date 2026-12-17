@@ -51,9 +51,11 @@ cache. Before starting Codex, Basic B installs that lock offline with lifecycle
 scripts disabled inside the job worktree. The sandbox uses its own temporary
 area on Windows and resolves project dependencies inside the checkout.
 
-Core owns the candidate and runs `living-factory-verifier:m3` on a trusted
-Docker engine with access to the Core verifier bundle. Candidate containers
-receive the read-only bundle and run without network access or credentials.
+Set `EXAM_BASE_BRANCH=milestone/review-integration` for the exam repository.
+Core sends the candidate bundle to the independent Oracle verifier over a
+private Unix socket. The broker runs `living-factory-verifier:m3` on its own
+rootless Docker daemon. Candidate containers receive the read-only bundle
+and run without network access or credentials.
 Core requires passing checks on the reconstructed commit before LF-04
 can publish. Local submissions support additions and edits to in-scope
 regular text files. App Server token counters can lag provider usage.
@@ -77,7 +79,23 @@ Install a browser with `npx playwright install chromium` before running E2E. On 
 
 ## Protected staging and exam
 
-The protected Netlify Hub uses GitHub operator sign-in through the Oracle gateway. The Live view can inspect retained tasks and revisions over SSE. Staging has verified Issue refinement and an offline GitHub Actions execution. The automated exam coding and PR loop still awaits live acceptance. [Staging Hub](https://staging.factory.dmikko.com) | [Architecture](ARCHITECTURE.md#protected-staging) | [Exam evidence and readiness](docs/cloud-exam.md) | [Deployment and recovery](docs/protected-staging.md)
+The canonical exam baseline is `milestone/review-integration` at `471ce36`. Basic A delivered five manually published and owner-merged Queue Board changes. Basic B used the outbound local Codex runner, independent Oracle verification and Factory bot publication. The owner merged PR #22 and LF-04 recorded `Done`. LF-01 verified scheduled intake on [Issue #24](https://github.com/Dmikko/LivingFactory/issues/24). The minute trigger ran once in the approved test window and the issue reached `Ready for approval`. LF-01 returned to its inactive staging setting afterward. [Exam evidence and workflow status](docs/cloud-exam.md) · [Protected staging runbook](docs/protected-staging.md)
+
+### Run the Queue Board example
+
+After `npm ci`, start the example from the repository root and open **http://127.0.0.1:5180/**.
+
+```sh
+npm exec -- vite examples/queue-board --host 127.0.0.1 --port 5180 --strictPort
+```
+
+Run the example’s Node tests from a separate terminal.
+
+```sh
+node --test examples/queue-board/queue.test.mjs examples/queue-board/queue-fifo.test.mjs
+```
+
+See the [workflow exports](workflows/exam), [actual staging refinement prompt and schema](docs/cloud-exam.md#actual-staging-refinement-prompt-and-schema), and [cloud configuration examples](ops/cloud).
 
 ## Local Live coding
 

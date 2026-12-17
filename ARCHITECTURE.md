@@ -77,87 +77,71 @@ The Git tree and Node test receipt must match the approved step scope. The Docke
 
 ## Protected staging
 
-```mermaid
-flowchart LR
-    Operator["Operator browser"] --> Hub["Private Netlify site<br/>React / Vite / Three.js Hub"]
-    Operator <-->|"HTTPS commands and SSE"| Caddy["Oracle Caddy"]
-    Caddy <--> Gateway["Gateway<br/>OAuth session, origin and CSRF checks"]
-    Gateway <-->|"GitHub OAuth and operator identity"| GitHub["GitHub App and repository<br/>Issues, labels, PRs"]
-    Gateway <-->|"Private Core bearer · 8081"| Core["Socket-free Core<br/>scheduler, exam lifecycle, event sink"]
-    Core <--> DB[("Staging PostgreSQL")]
-    Core --> Refs["Retained Git commits and receipts"]
-    N8N["n8n · LF-01 to LF-04"] <-->|"Private exam bearer · 8082"| Core
-    N8N -->|"LF-01 refinement credential"| Provider["Model provider"]
-    Core <-->|"App installation token"| GitHub
-    GitHub <-->|"Pinned dispatch and artifacts"| Host
-    subgraph Runner["Ephemeral GitHub-hosted Linux runner"]
-        Host["Trusted runner wrapper"] --> Agent["Isolated worktree<br/>Codex App Server container"]
-        Agent -->|"Closed Docker network"| Relay["Restricted model relay"]
-        Host -->|"Immutable candidate bundle"| Verify["Independent Docker verifier<br/>no network or credentials"]
-        Verify -->|"Test receipt"| Host
-    end
-    Relay -->|"Exam workflow only · provider credential"| Provider
-```
-
-The Hub reads shared projections in Demo and Live. The Oracle gateway handles GitHub OAuth with state and PKCE, checks the numeric operator identity and issues a short-lived in-memory session with a Secure, HttpOnly, SameSite=Lax cookie. It restricts browser origins and checks CSRF for mutations. Caddy exposes the gateway over TLS. Both Core ports are private. n8n uses a separate bearer on a dedicated Docker network to the exam listener. [Gateway](apps/api/src/gateway.ts) · [Staging Compose](ops/cloud/compose.staging.yaml) · [Refinement network](ops/cloud/compose.staging-refinement.yaml)
-
-Core commits projections and sequenced events through its single PostgreSQL writer before publishing SSE. It restores approvals, event history, exam cases, execution receipts and revisions after restart. An SSE reconnect can replay from `Last-Event-ID` within the retained window and reconcile with the current snapshot. Retained Git objects hold each verified candidate tree. Gateway sessions live in its own process. [Ledger](apps/api/src/ledger.ts) · [PostgreSQL adapter](apps/api/src/postgres.ts) · [Staging acceptance and recovery](docs/protected-staging.md)
-
-### Exam execution and QA
-
-LF-01 claims a refinement and passes it through the AI prompt. Core validates the schema and claim before the GitHub App posts a versioned specification. The owner can request a new refinement with `/refine`. LF-02 asks Core to dispatch after explicit owner approval, LF-03 collects results, and LF-04 reconciles PR and QA state. Core owns the transitions and GitHub writes. Approval binds the issue, current spec, base SHA, scope, test and execution limits. [Workflow exports](workflows/exam) · [Exam lifecycle](apps/api/src/exam.ts)
-
-The staging Core's opt-in `manual` refinement mode limits Basic A to the configured owner-authored Issue with the `Manual` label. LF-02 validates the latest specification and human approval and marks the Issue `Building`. The operator implements through Codex and opens the PR from the repository's `issue-N` branch against the configured `EXAM_BASE_BRANCH`. LF-04 reads the PR and reconciles the Issue to `Your QA` and `Done`. [First Basic A delivery](docs/exam/m0-first-issue.md)
-
-The trusted wrapper checks out the pinned base and runs Codex App Server in a restricted container. GitHub credentials stay on the trusted side. The exam workflow restricts the model credential to the relay, which enforces the model and absolute deadline, preflights input and reserves allowed output before generation. The 32,000-token admission budget is subject to provider counting and reporting, so final billable usage can exceed it. The separate verifier runs against an immutable Git bundle, with no network or credentials. Core checks artifact identity, digests, commit ancestry, changed paths and independent test results before retaining the revision. [Exam workflow](.github/workflows/factory-exam.yml) · [Runner](scripts/run-actions-exam.mjs) · [Relay budget](ops/cloud/model-budget.mjs) · [Verifier](ops/verify-actions-exam.mjs)
-
-Local Basic B prepares locked dependencies from the runner's prewarmed npm cache with lifecycle scripts disabled. The candidate worktree owns its dependencies and temporary directories. The existing Codex sandbox policy applies to both the turn and the fixed Node test after the turn. The Oracle verifier independently repeats that test and the full suite against the retained candidate before LF-04 can publish it.
-
-The approved local job carries the raw token limit and weighted budget policy. Core recomputes weighted units as 20 per uncached input token, 1 per cached input token and 100 per output token by default. The limits are 1,800,000 weighted units, 500,000 raw tokens and 8,192 output tokens, with a 600-second deadline. The observed 322,122-token run would use 1,228,185 weighted units. Units describe an internal limit. Codex reports usage after generation and this protocol version exposes cumulative usage without an authoritative per-request counter for enforcing a local model-call limit. [Budget configuration](config/task-budgets.json)
-
-The sequence shows the intended enabled exam path. The staging acceptance boundary is manual LF-01 refinement and an independently verified offline Actions run. Schedules for LF-01–LF-04 and exam dispatch were disabled at the last verified release. [Evidence matrix](docs/cloud-exam.md#evidence-matrix)
+The exam baseline is `milestone/review-integration` at `471ce36`. Netlify serves the protected Hub. Oracle runs Caddy, the OAuth gateway, Fastify Core, n8n, PostgreSQL and an independent verifier. The Basic B coding process runs on the operator's laptop. [Exam evidence](docs/cloud-exam.md) · [Staging runbook](docs/protected-staging.md)
 
 ```mermaid
-sequenceDiagram
-    actor Owner
-    participant GH as GitHub
-    participant N8N as n8n LF-01 to LF-04
-    participant Core
-    participant Job as Actions runner
-    participant Hub
-    Owner->>GH: Open Issue with Ideas
-    N8N->>Core: LF-01 claim current refinement
-    N8N->>N8N: Refine with AI and parse the specification
-    N8N->>Core: Submit specification and claim
-    Core->>GH: Validate, post one spec, set Ready for approval
-    opt Owner requests clarification
-        Owner->>GH: Post /refine with answers
-        N8N->>Core: LF-01 claim and submit a new revision
-        Core->>GH: Publish the validated revision
+flowchart TD
+    Owner["Operator / reviewer"]
+    GH["GitHub<br/>Issues, labels, branches and PRs"]
+    Model["Refinement model provider"]
+
+    subgraph Netlify["Netlify · protected frontend"]
+        Hub["Static React / Vite Hub"]
     end
-    Owner->>GH: Review latest spec and apply Approved
-    N8N->>Core: LF-02 poll for eligible work
-    Core->>GH: Check approval, mark Building and dispatch pinned job
-    GH->>Job: Start isolated Codex attempt
-    Job->>Job: Run independent Docker verification
-    Job-->>GH: Upload receipt and Git bundle
-    N8N->>Core: LF-03 poll for result
-    Core->>GH: Reconcile job and download artifact
-    alt Receipt and candidate pass
-        Core-->>Hub: Persist revision and stream progress via SSE
-        N8N->>Core: LF-04 reconcile review
-        Core->>GH: Push exact issue branch, open one PR, set Your QA
-        alt Owner requests changes on verified head
-            Owner->>GH: Submit CHANGES_REQUESTED
-            N8N->>Core: LF-04 observe review
-            Core->>GH: Record feedback and set Ready for approval
-        else Owner merges exact verified head
-            Owner->>GH: Merge after review
-            N8N->>Core: LF-04 observe merge
-            Core->>GH: Set Done
+
+    subgraph Oracle["Oracle · protected staging"]
+        Caddy["Caddy · TLS ingress"]
+        Gateway["Gateway · OAuth and access checks"]
+        Core["Fastify Core<br/>exam state and event sink"]
+        DB[("PostgreSQL ledger")]
+        Git[("Private Git objects and receipts")]
+        N8N["n8n · LF-01 to LF-04"]
+        subgraph Verify["Independent verifier boundary"]
+            Broker["Verifier broker · private Unix socket"]
+            Docker["Rootless Docker<br/>isolated test container"]
         end
-    else Question or failure
-        Core->>GH: Set Waiting for you or Stuck
-        Note over Owner,Core: A new attempt requires a fresh owner approval
+        Caddy <-->|"HTTPS proxy"| Gateway
+        Gateway <-->|"Private Core credential"| Core
+        N8N <-->|"Private exam API"| Core
+        Core <-->|"Atomic event and state writes"| DB
+        Core <-->|"Retained candidate and receipt"| Git
+        Core <-->|"Git bundle and test receipt"| Broker
+        Broker -->|"Read-only candidate"| Docker
     end
+
+    subgraph Laptop["Operator laptop · Basic B execution"]
+        Runner["Outbound runner · job lease"]
+        Agent["Sandboxed Codex App Server<br/>pinned Git worktree"]
+        Runner <-->|"Approved scope, result and usage"| Agent
+    end
+
+    Owner -->|"Load Hub"| Hub
+    Hub -.->|"HTTPS commands and SSE"| Caddy
+    Gateway <-->|"OAuth and operator identity"| GH
+    Owner -->|"Ideas · Approve · QA · Merge"| GH
+    Core <-->|"GitHub App writes"| GH
+    Runner <-->|"HTTPS lease and result"| Caddy
+    N8N -->|"LF-01 refinement"| Model
 ```
+
+The Hub consumes Demo and Live snapshots and sequenced events. Browser commands enter through Fastify. The gateway authorizes the GitHub operator using OAuth state and PKCE, a short-lived session cookie, origin checks and CSRF protection. Caddy terminates public TLS. The Hub session, private Core bearer, n8n exam bearer and runner credential have separate roles. The dedicated n8n listener is reached over a private Docker network. [Gateway](apps/api/src/gateway.ts) · [Netlify configuration](netlify.toml) · [Staging Compose](ops/cloud/compose.staging.yaml) · [Refinement network](ops/cloud/compose.staging-refinement.yaml)
+
+Core is the single PostgreSQL writer. It persists the validated event stream and projections before publishing SSE, restores the ledger after restart and can replay recent events by cursor on reconnect. Retained Git objects identify candidate trees. The Core container has no Docker socket. Its verifier client reaches an allowlisted Unix socket on Oracle. The separate verifier account runs rootless Docker, verifies the bundle and exact candidate, and runs the approved test and quality checks with a read-only candidate input, resource limits and a container without network egress or credential mounts. Core validates the returned receipt before publication. [Ledger](apps/api/src/ledger.ts) · [PostgreSQL adapter](apps/api/src/postgres.ts) · [Oracle verifier](scripts/oracle-verifier.mjs) · [Verifier runbook](docs/protected-staging.md#local-basic-b-verifier-on-oracle)
+
+### Workflow responsibilities
+
+| Workflow | Responsibility | Observed staging state after M4.1 |
+| --- | --- | --- |
+| [LF-01](workflows/exam/LF-01.json) | Poll for eligible Issues, acquire a Core claim, refine with the configured model, validate the schema and submit the result. Core publishes the specification and advances the label to `Ready for approval`. | Timer-triggered execution `53120` delivered one specification. The workflow was deactivated after the one-shot test. |
+| [LF-02](workflows/exam/LF-02.json) | Poll dispatch candidates. Core validates the owner's `Approved` event against the current specification, pins the base SHA, changed-file scope, designated test, budget and deadline, then records `Building`. | Active. Basic A records the manual handoff. In local Basic B, Core makes the approved work available for the laptop's outbound lease. |
+| [LF-03](workflows/exam/LF-03.json) | Reconcile execution results and question or failure outcomes. Core retains the result and directs the case to human input or `Stuck` when needed. | Active. A retry requires fresh human approval. |
+| [LF-04](workflows/exam/LF-04.json) | Reconcile the PR and human QA. Core can publish a verified Basic B branch and PR once, flag edits to existing tests, transition to `Your QA` and record `Done` after the owner merges the verified head. | Active. It reconciled bot-created PR #22 through the owner merge and `Done`. |
+
+### Human approvals and execution paths
+
+- **Basic A.** The owner reviews the refined specification and applies `Approved`. The operator starts the coding session, opens the PR against the canonical branch and controls the merge after QA. LF-04 reconciles the manually opened PR. [Basic A evidence](docs/cloud-exam.md#evidence-matrix)
+- **Basic B.** The same approval gate creates an eligible job. The laptop runner polls outbound over HTTPS and leases one job. Its Codex App Server starts from the approved SHA in a dedicated worktree, installs locked dependencies from the local npm cache with scripts disabled and runs the approved Node test. Core validates the submitted revision, requests independent Oracle tests and publishes the PR through the GitHub App after verification. The owner controls the QA decision and merge. LF-04 records the merge of the exact verified head as `Done`. [Runner](scripts/local-runner.mjs) · [Core lifecycle](apps/api/src/exam.ts) · [Independent receipt and QA](https://github.com/Dmikko/LivingFactory/pull/22)
+- **M4.1 refinement acceptance.** The scoped one-shot test allowed LF-01 to reach `Ready for approval` for issue #24 with execution dispatch disabled. The original issue scope and workflow settings were restored afterward. [One-shot evidence](docs/cloud-exam.md#lf-01-implementation-and-live-evidence)
+- **GitHub Actions adapter.** The repository also contains the earlier hosted runner and an independently verified offline rehearsal. Hosted exam Actions was disabled in the staging configuration verified for Basic B. [Hosted runner workflow](.github/workflows/factory-exam.yml) · [Offline acceptance](docs/protected-staging.md#m56b-github-actions-acceptance)
+
+The checked-in local Basic B policy sets 600 seconds, 500,000 total reported tokens and 1,800,000 weighted units. Core weights uncached input at 20, cached input at 1 and output at 100. App Server usage reports are cumulative and may arrive after generation. The limit governs Factory's interruption decision. [Budget configuration](config/task-budgets.json) · [Local budget enforcement](apps/api/src/local-result.ts)
