@@ -1,3 +1,4 @@
+import { basicBEnvironment, prepareBasicBWorktree } from "./basic-b-worktree.ts";
 import { exampleCommand, examplePassed } from "./criteria.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -92,11 +93,18 @@ function executable() {
 }
 // Only project structured metadata. Raw stdout, reasoning, account data and credentials
 // stay outside the Hub event stream, including on protocol failures.
+export class InvalidLocalUsage extends Error {}
+
 export class LocalCodex implements CodexAppServerAdapter {
   readonly mode = "live" as const;
+  private readonly localBasicB: boolean;
   private readonly hostedExam?: { model: string; binary: string; onPhase?: (phase: string) => void };
-  constructor(hostedExam?: { model: string; binary: string; onPhase?: (phase: string) => void }) {
+  constructor(
+    hostedExam?: { model: string; binary: string; onPhase?: (phase: string) => void },
+    localBasicB = false,
+  ) {
     this.hostedExam = hostedExam;
+    this.localBasicB = localBasicB;
   }
   async plan(
     id: string,
@@ -136,6 +144,14 @@ export class LocalCodex implements CodexAppServerAdapter {
     signal: AbortSignal,
     update: Update,
   ) {
+    if (this.localBasicB) {
+      try {
+        await prepareBasicBWorktree(cwd, signal);
+      } catch {
+        update({ examResult: { kind: "stuck", message: "Local worktree dependencies could not be prepared offline. Check the runner's locked npm cache." } });
+        throw Error("Basic B test environment preparation failed.");
+      }
+    }
     await this.session(task, cwd, sink, signal, update, false);
   }
   async probeHostedStartup(task: Task, cwd: string, signal: AbortSignal) {
@@ -207,6 +223,9 @@ export class LocalCodex implements CodexAppServerAdapter {
           ? 'windows.sandbox="elevated"'
           : 'windows.sandbox="mxc"',
       );
+    const worktreeEnv = this.localBasicB ? basicBEnvironment(cwd) : undefined;
+    for (const [name, value] of Object.entries(worktreeEnv ?? {}))
+      options.push("-c", "shell_environment_policy.set." + name + "=" + JSON.stringify(value));
     const binary = this.hostedExam?.binary ?? executable();
     const node = this.hostedExam ? "/usr/local/bin/node" : process.execPath;
     this.hostedExam?.onPhase?.("codex-spawn");
@@ -214,6 +233,7 @@ export class LocalCodex implements CodexAppServerAdapter {
       cwd,
       stdio: "pipe",
       windowsHide: true,
+      ...(worktreeEnv ? { env: { ...process.env, ...worktreeEnv } } : {}),
     });
     const lines = createInterface({ input: child.stdout });
     const pending = new Map<
@@ -396,7 +416,7 @@ export class LocalCodex implements CodexAppServerAdapter {
                     ? "failed"
                     : "finished") +
                 (typeof item.exitCode === "number"
-                  ? " · exit " + item.exitCode
+                  ? " Â· exit " + item.exitCode
                   : ""),
             );
         } else if (msg.method === "thread/tokenUsage/updated") {
@@ -409,18 +429,20 @@ export class LocalCodex implements CodexAppServerAdapter {
                 cachedInputTokens: z.number().int().nonnegative().optional(),
               }),
             })
-            .parse(p.tokenUsage);
-          update(usage.total);
+            .safeParse(p.tokenUsage);
+          if (!usage.success) {
+            if (this.localBasicB) throw new InvalidLocalUsage("Invalid Codex token usage.");
+            throw usage.error;
+          }
+          update(usage.data.total);
         } else if (msg.method === "error" && p.willRetry === true) {
           update({ transportRetries: ++retries });
           activity("Codex transport reported a retry");
         }
-      } catch {
-        fail(
-          new Error(
-            "Unexpected Codex protocol response. Check the installed App Server version.",
-          ),
-        );
+      } catch (error) {
+        fail(error instanceof InvalidLocalUsage ? error : new Error(
+          "Unexpected Codex protocol response. Check the installed App Server version.",
+        ));
         child.kill();
       }
     });
@@ -507,8 +529,8 @@ export class LocalCodex implements CodexAppServerAdapter {
             ? "Design a small dependency graph using only the provided scope. Return the requested structured plan immediately. Do not use tools or inspect files."
             : [
                 "Implement the approved local task in this worktree. Use only local file and command tools. Do not merge, deploy, commit, install dependencies or access remote services.",
-                ...(task.exam && !this.hostedExam ? [
-                  "Start with the exact approved files listed in the task and its designated test. Read focused excerpts and limit command output to about 1200 tokens per call. Inspect related code only when needed to understand or verify the change. Avoid repository-wide searches and whole-document dumps.",
+                ...(this.localBasicB ? [
+                  "Follow the approved specification. Start with the approved files and the designated test. Read focused excerpts and keep command output under about 1200 tokens per call. Run focused tests only when useful, then return the structured result. The runner executes the designated Node test after your turn and the independent verifier runs the full Definition of Done. Do not run full regression, build or browser suites, install dependencies, create junctions or work around sandbox errors.",
                 ] : []),
               ].join(" "),
         },

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  examOutputTokens, localExamJob, localReport, type ExamJob, type Execution, type LocalReport, type LocalExecution,
+  examOutputTokens, localExamJob, localReport, type LocalExamJob, type LocalBudgetPolicy, type Execution, type LocalReport, type LocalExecution,
   type LocalResult, type Reservation,
 } from "@factory/contracts";
 import { examFiles } from "./actions-exam.ts";
@@ -21,14 +21,31 @@ export function signedResult(proof: Reservation, input: LocalReport): LocalResul
   return { ...proof, report, checksum };
 }
 
-export function localExamApproval(runId: string, base: string, deadline: number, job: ExamJob) {
+export function localExamApproval(runId: string, base: string, deadline: number, job: LocalExamJob) {
   return digest([runId, base, deadline, localExamJob.parse(job)]);
 }
 
-export function exceededBudget(usage: LocalReport["usage"], tokens: number): LocalExecution["budgetExceeded"] {
+export const tokenCounters = ["totalTokens", "inputTokens", "cachedInputTokens", "outputTokens"] as const;
+
+export function localWeightedUnits(usage: LocalReport["usage"], policy: LocalBudgetPolicy) {
+  const { totalTokens, inputTokens, cachedInputTokens, outputTokens } = usage;
+  if (totalTokens === undefined || inputTokens === undefined || cachedInputTokens === undefined ||
+      outputTokens === undefined || tokenCounters.some(key => !Number.isSafeInteger(usage[key]) || usage[key]! < 0) ||
+      cachedInputTokens > inputTokens || totalTokens !== inputTokens + outputTokens)
+    return;
+  const score = (inputTokens - cachedInputTokens) * policy.uncachedInputWeight +
+    cachedInputTokens * policy.cachedInputWeight + outputTokens * policy.outputWeight;
+  if (Number.isSafeInteger(score)) return score;
+}
+
+export function exceededBudget(
+  usage: LocalReport["usage"], tokens: number, budget?: LocalBudgetPolicy,
+): LocalExecution["budgetExceeded"] {
   if ((usage.totalTokens ?? 0) > tokens) return { metric: "totalTokens", limit: tokens };
   if ((usage.outputTokens ?? 0) > examOutputTokens)
     return { metric: "outputTokens", limit: examOutputTokens };
+  if (budget && (localWeightedUnits(usage, budget) ?? 0) > budget.weightedLimit)
+    return { metric: "weightedUnits", limit: budget.weightedLimit };
 }
 
 // Rebuild using a private Git index. Never unpack runner paths into Core's checkout.

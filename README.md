@@ -46,6 +46,11 @@ laptop. Prepare the laptop checkout so it already contains the approved base
 commit, then start `npm run runner -- --execute`. The laptop runner opens only
 outbound connections. A lost lease ends the attempt without reassignment.
 
+Install the locked dependencies on the runner host first to warm its npm
+cache. Before starting Codex, Basic B installs that lock offline with lifecycle
+scripts disabled inside the job worktree. The sandbox uses its own temporary
+area on Windows and resolves project dependencies inside the checkout.
+
 Core owns the candidate and runs `living-factory-verifier:m3` on a trusted
 Docker engine with access to the Core verifier bundle. Candidate containers
 receive the read-only bundle and run without network access or credentials.

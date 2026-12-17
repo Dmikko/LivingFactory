@@ -100,7 +100,8 @@ it.runIf(process.env.LF_DOCKER_FIXTURE === "1")("verifies the exact offline revi
         const output = execFileSync(process.execPath, ["--test", "--test-reporter=tap", testFile],
           { cwd, windowsHide: true, encoding: "utf8" });
         expect(output).toMatch(/# pass 1/);
-        update({ examResult: { kind: "done", message: "Count implemented" },
+        update({ totalTokens: 322122, inputTokens: 318557, cachedInputTokens: 289445, outputTokens: 3565,
+          examResult: { kind: "done", message: "Count implemented" },
           verification: { file: testFile, tests: 1, passed: 1, exitCode: 0 } });
       },
     };
@@ -163,7 +164,7 @@ it("stops a running adapter on cancellation, connection loss, expiry and budget"
   const app = api(ledger.demo(), 6500, { live, ledger }, key(), token, true);
   try {
     const post = runnerTransport(await app.listen({ host: "127.0.0.1", port: 0 }), token);
-    for (const mode of ["question", "stuck", "error", "scope", "budget", "cancel", "disconnect", "expire"]) {
+    for (const mode of ["question", "stuck", "error", "scope", "budget", "invalid", "cancel", "disconnect", "expire"]) {
       const task = await live.create({ title: "Test", instructions: "Only queue", testFile: "queue.test.mjs" },
         { id: "LIVE-" + randomUUID(), base,
           exam: { issueId: "101", number: 1, approvalId: "72", paths: ["queue.test.mjs"] } });
@@ -174,8 +175,9 @@ it("stops a running adapter on cancellation, connection loss, expiry and budget"
         mode: "live",
         async run(_task, cwd, _sink, signal, update) {
           entered = true;
+          update({ totalTokens: 42, inputTokens: 40, outputTokens: 2, cachedInputTokens: 0 });
           if (mode === "question" || mode === "stuck") {
-            update({ examResult: { kind: mode, message: "Need feedback" }, totalTokens: 42 });
+            update({ examResult: { kind: mode, message: "Need feedback" } });
             throw Error("Agent stopped");
           }
           if (mode === "error") throw Error("Do not return raw errors");
@@ -185,7 +187,9 @@ it("stops a running adapter on cancellation, connection loss, expiry and budget"
               verification: { file: "queue.test.mjs", tests: 1, passed: 1, exitCode: 0 } });
             return;
           }
-          if (mode === "budget") update({ totalTokens: run.tokenLimit! + 1 });
+          if (mode === "budget") update({ totalTokens: run.tokenLimit! + 1,
+            inputTokens: run.tokenLimit! - 1, outputTokens: 2, cachedInputTokens: 0 });
+          if (mode === "invalid") update({ totalTokens: 43, inputTokens: 40, outputTokens: 3, cachedInputTokens: 41 });
           if (mode === "cancel") live.cancel(task.id);
           if (!signal.aborted)
             await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
@@ -214,7 +218,11 @@ it("stops a running adapter on cancellation, connection loss, expiry and budget"
           run.local!.expires = Date.now() - 1;
           expect(live.occupied).toBe(false);
         }
-        expect(run.status).toBe(mode === "budget" ? "interrupted" : mode === "cancel" ? "cancelled" : "timed_out");
+        expect(run.status).toBe(["budget", "invalid"].includes(mode) ? "interrupted" : mode === "cancel" ? "cancelled" : "timed_out");
+        if (mode === "invalid") {
+          expect(run.local?.abortReason).toBe("invalid_usage");
+          expect(run.totalTokens).toBe(42);
+        }
       }
     }
   } finally {
