@@ -17,6 +17,8 @@ Build a locally runnable control room for a simulated AI software factory. Four 
 
 Run type checking, lint, tests, build and E2E from the root. Exercise changed controls through the actual entry point and inspect real desktop and mobile captures for visual changes. Record failed or unverified checks explicitly. Update the contracts and decisions when boundaries change. Review the staged diff for credentials, generated dependencies and unrelated changes before committing.
 
+For automated local Basic B, the Codex turn implements the exact approved scope and may use focused functional checks. After the turn the runner executes the approved Node test inside the sandbox and submits the exact candidate. The independent verifier repeats the approved test and runs type checking, lint, Vitest, build and the full Playwright suite on that candidate before QA or publication.
+
 ## Milestone two
 
 A user can submit a Live coding scope, approve an exact run, watch actual App Server events, cancel work and review the outcome in the Hub. A run uses an isolated worktree at the approved commit. The runner records real test receipts and changed paths. SQLite preserves approvals, agent transitions and history across a restart. Demo remains independently usable. Verify the complete flow in a real browser with a separately approved local task.

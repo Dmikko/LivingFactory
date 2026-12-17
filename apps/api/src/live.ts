@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { LocalResult } from "@factory/contracts";
-import { digest, exceededBudget, localExamApproval, reconstruct, signedResult } from "./local-result.ts";
+import { digest, exceededBudget, localExamApproval, localWeightedUnits, reconstruct, signedResult, tokenCounters } from "./local-result.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
-import { claimedJob, examJob, examModel, localExamJob, localExamTotalTokens, type Reservation, type ProbeResult, eventSchema, islands, liveInput } from "@factory/contracts";
+import { claimedJob, examJob, examModel, localExamJob, localExamTotalTokens, localBudgetPolicy, type LocalBudgetPolicy, type Reservation, type ProbeResult, eventSchema, islands, liveInput } from "@factory/contracts";
 import type {
   AgentStatus,
   CodexAppServerAdapter,
@@ -29,6 +29,7 @@ const budget = z.object({
   maxWallSecondsPerTask: z.number().positive().max(3600),
   maxTotalTokensPerTask: z.number().int().positive(),
   maxLocalBasicBTokensPerTask: z.int().min(1024).max(localExamTotalTokens).optional(),
+  localBasicBBudget: localBudgetPolicy.optional(),
   maxRetriesPerTask: z.number().int().min(0).max(3),
 });
 export const limits = budget.parse(
@@ -178,11 +179,12 @@ export class LiveFactory {
   private leasedTask?: Task;
   private leaseTimer?: NodeJS.Timeout;
 
-  private scope(t: Task, specHash: string, deadline: number) {
+  private scope(t: Task, specHash: string, deadline: number, budget = this.current(t).local?.budget) {
     const run = this.current(t);
     const job = (this.localEnabled ? localExamJob : examJob).parse({
       ...t.exam, taskId: t.id, title: t.title, instructions: t.execution!.instructions,
       testFile: t.execution!.testFile, model: examModel, tokens: run.tokenLimit,
+      ...(budget ? { budget } : {}),
     });
     const approval = digest([specHash, localExamApproval(run.id, run.base, deadline, job)]);
     return { job, specHash, approval, deadline, base: run.base, runId: run.id };
@@ -272,11 +274,17 @@ export class LiveFactory {
     if (!local || this.importing.size) throw new Conflict("Unexpected local result.");
     const { report, checksum, ...proof } = input;
     const { job, approval } = this.scope(t, local.specHash, local.deadline);
-    const budgetExceeded = exceededBudget(report.usage, job.tokens);
+    const budget = local.budget;
+    const weightedUnits = budget && localWeightedUnits(report.usage, budget);
+    const invalidUsage = report.kind === "interrupted" && report.abortReason === "invalid_usage";
+    const measured = tokenCounters.some(key => report.usage[key] !== undefined);
+    const budgetExceeded = exceededBudget(report.usage, job.tokens, budget);
     if (report.base !== run.base || report.specHash !== local.specHash ||
         approval !== input.approval || signedResult(proof, report).checksum !== checksum ||
         (report.verification && report.verification.file !== job.testFile) ||
-        ((report.kind === "interrupted") !== Boolean(budgetExceeded)))
+        (invalidUsage && (!budget || budgetExceeded)) ||
+        (budget && weightedUnits === undefined && (measured || report.kind === "done" || report.kind === "question")) ||
+        ((report.kind === "interrupted") !== Boolean(budgetExceeded || invalidUsage)))
       throw new Conflict("Local report does not match approval.");
     const guard = () => {
       if (this.reserved(input) !== t) throw new Conflict("Reservation ended during import.");
@@ -300,6 +308,8 @@ export class LiveFactory {
         run.examResult = { kind: report.kind, message: report.message };
       local.receipt = receipt;
       local.outcome = report.kind;
+      if (weightedUnits !== undefined) local.weightedUnits = weightedUnits;
+      if (invalidUsage) local.abortReason = "invalid_usage";
       if (budgetExceeded) {
         local.abortReason = "budget";
         local.budgetExceeded = budgetExceeded;
@@ -308,8 +318,9 @@ export class LiveFactory {
       if (report.kind === "done") this.finish(t, "completed");
       else if (budgetExceeded) {
         const { metric, limit } = budgetExceeded;
-        this.finish(t, "interrupted", `Local execution exceeded ${metric} budget (${report.usage[metric]} / ${limit}).`);
-      } else this.finish(t, "failed", "Local execution " + report.kind + ".");
+        this.finish(t, "interrupted", `Local execution exceeded ${metric} budget (${metric === "weightedUnits" ? weightedUnits : report.usage[metric]} / ${limit}).`);
+      } else if (invalidUsage) this.finish(t, "interrupted", "Local Codex usage was missing or invalid.");
+      else this.finish(t, "failed", "Local execution " + report.kind + ".");
     };
     const pending = persist();
     this.importing.set(receipt, pending);
@@ -530,8 +541,11 @@ export class LiveFactory {
       const end = Math.min(deadline ?? Infinity, Date.now() +
         Math.min(examWallSeconds, this.policy.maxWallSecondsPerTask) * 1000);
       if (end <= Date.now()) throw new Conflict("Expired approval.");
-      const { approval } = this.scope(t, specHash, end);
-      if (this.localEnabled) run.local = { specHash, deadline: end, approval };
+      const budget: LocalBudgetPolicy | undefined = this.localEnabled ? this.policy.localBasicBBudget : undefined;
+      if (this.localEnabled && (!budget || this.policy.maxLocalBasicBTokensPerTask === undefined))
+        throw new Conflict("Local Basic B budget policy required.");
+      const { approval } = this.scope(t, specHash, end, budget);
+      if (this.localEnabled) run.local = { specHash, deadline: end, approval, ...(budget ? { budget } : {}) };
       else run.probe = { specHash, deadline: end, approval };
       run.decision = "approved";
       run.decided = new Date().toISOString();

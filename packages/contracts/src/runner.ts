@@ -4,7 +4,15 @@ export const examModel = "gpt-6.2-sol";
 export const examWallSeconds = 600;
 export const examOutputTokens = 8192;
 export const hostedExamTotalTokens = 32000;
-export const localExamTotalTokens = 300000;
+export const localExamTotalTokens = 500000;
+export const localBudgetPolicy = z.strictObject({
+  weightedLimit: z.int().positive().max(100000000),
+  uncachedInputWeight: z.int().positive().max(1000),
+  cachedInputWeight: z.int().positive().max(1000),
+  outputWeight: z.int().positive().max(1000),
+});
+export type LocalBudgetPolicy = z.infer<typeof localBudgetPolicy>;
+export type LocalBudgetExceeded = { metric: "totalTokens" | "outputTokens" | "weightedUnits"; limit: number };
 export const examRequestLimit = 12;
 export const examPath = z.string().max(150).regex(/^(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:[cm]?js|tsx?|jsx|css|html|md)$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -23,7 +31,10 @@ export const examJob = z.strictObject({
 export type ExamJob = z.infer<typeof examJob>;
 export const localExamJob = examJob.safeExtend({
   tokens: z.int().min(1024).max(localExamTotalTokens),
+  budget: localBudgetPolicy.optional(),
 });
+
+export type LocalExamJob = z.infer<typeof localExamJob>;
 
 export const claimRequest = z.strictObject({ kind: z.enum(["probe", "execute"]) });
 export const reservation = z.strictObject({
@@ -39,7 +50,7 @@ export const claimedJob = reservation.extend({
   deadline: z.int().positive(),
   expires: z.int().positive(),
 }).refine(({ kind, job, expires, deadline }) =>
-  expires <= deadline && (kind === "execute" || job.tokens <= hostedExamTotalTokens)
+  expires <= deadline && (kind === "execute" || (!job.budget && job.tokens <= hostedExamTotalTokens))
 );
 export const claimResponse = claimedJob.nullable();
 export const heartbeatResponse = z.union([
@@ -95,7 +106,12 @@ export const localReport = z.discriminatedUnion("kind", [
     })).min(1).max(12),
   }),
   report.extend({
-    kind: z.enum(["question", "stuck", "interrupted"]),
+    kind: z.enum(["question", "stuck"]),
+    verification: testReport.optional(),
+  }),
+  report.extend({
+    kind: z.literal("interrupted"),
+    abortReason: z.literal("invalid_usage").optional(),
     verification: testReport.optional(),
   }),
 ]);
@@ -105,7 +121,9 @@ export type LocalReport = z.infer<typeof localReport>;
 export type LocalResult = z.infer<typeof localResult>;
 export interface LocalExecution extends Omit<LocalProbe, "outcome"> {
   outcome?: LocalReport["kind"];
-  abortReason?: "budget";
-  budgetExceeded?: { metric: "totalTokens" | "outputTokens"; limit: number };
+  budget?: LocalBudgetPolicy;
+  weightedUnits?: number;
+  abortReason?: "budget" | "invalid_usage";
+  budgetExceeded?: LocalBudgetExceeded;
   source?: string;
 }

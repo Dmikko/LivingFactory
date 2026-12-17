@@ -3,6 +3,12 @@
   "tokenEnforcement": "interrupt-after-reported-usage",
   "maxWallSecondsPerTask": 600,
   "maxTotalTokensPerTask": 32000,
-  "maxLocalBasicBTokensPerTask": 300000,
+  "maxLocalBasicBTokensPerTask": 500000,
+  "localBasicBBudget": {
+    "weightedLimit": 1800000,
+    "uncachedInputWeight": 20,
+    "cachedInputWeight": 1,
+    "outputWeight": 100
+  },
   "maxRetriesPerTask": 1
 }

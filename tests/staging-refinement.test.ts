@@ -424,7 +424,8 @@ it("reuses the current refinement and keeps complete owner answers for the last 
     comments.push({ ...previousRefinement, id: 6, body: "After approval", created_at: "2026-01-07", updated_at: "2026-01-07" });
     await expect(exam.action(issue.number, "dispatch")).resolves.toMatchObject({ runId: expect.any(String) });
     const job = live.claimProbe("execute")!.job;
-    expect(job.tokens).toBe(300000);
+    expect(job.tokens).toBe(500000);
+    expect(job.budget?.weightedLimit).toBe(1800000);
     expect(job.instructions).toContain(ownerAnswer + "\n" + retryReply);
     expect(job.instructions).not.toContain("/refine");
     expect(job.instructions).not.toContain("After approval");

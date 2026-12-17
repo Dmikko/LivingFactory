@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { claimedJob, examJob, type CodexAppServerAdapter } from "@factory/contracts";
 import { pollOnce } from "../apps/api/src/local-runner.ts";
-import { signedResult } from "../apps/api/src/local-result.ts";
+import { localWeightedUnits, signedResult } from "../apps/api/src/local-result.ts";
 import { Ledger } from "../apps/api/src/ledger.ts";
 import { LiveFactory } from "../apps/api/src/live.ts";
 import { api } from "../apps/api/src/server.ts";
@@ -175,8 +175,9 @@ it("runs the outbound CLI once against a loopback Core without Codex", async () 
 }, 20000);
 
 it.each([
-  { metric: "totalTokens", limit: 300000, totalTokens: 300001, outputTokens: 400 },
-  { metric: "outputTokens", limit: 8192, totalTokens: 70000, outputTokens: 8193 },
+  { metric: "totalTokens", limit: 500000, totalTokens: 500001, outputTokens: 3600 },
+  { metric: "weightedUnits", limit: 1800000, totalTokens: 362000, outputTokens: 3600 },
+  { metric: "outputTokens", limit: 8192, totalTokens: 327000, outputTokens: 8193 },
 ] as const)("persists a local $metric abort from cumulative reports and keeps hosted scope capped", async (crossing) => {
   const repo = mkdtempSync(join(tmpdir(), "lf-budget-"));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
@@ -187,16 +188,16 @@ it.each([
   cleanup.push(async () => { rmSync(repo, { recursive: true, force: true }); });
   const ordinary = await live.create({ title: "Ordinary task", instructions: "Inspect the queue" });
   expect(ordinary.execution!.runs[0].tokenLimit).toBe(32000);
-  expect(run.tokenLimit).toBe(300000);
+  expect(run.tokenLimit).toBe(500000);
   expect(run.local!.deadline - Date.parse(run.requested)).toBeLessThanOrEqual(601000);
   expect(run.local!.deadline - Date.parse(run.decided!)).toBeGreaterThan(599000);
 
-  const intermediate = { totalTokens: 55504, inputTokens: 55203, cachedInputTokens: 31795, outputTokens: 301 };
+  const intermediate = { totalTokens: 322122, inputTokens: 318557, cachedInputTokens: 289445, outputTokens: 3565 };
   const last = {
     totalTokens: crossing.totalTokens,
     outputTokens: crossing.outputTokens,
     inputTokens: crossing.totalTokens - crossing.outputTokens,
-    cachedInputTokens: 35000,
+    cachedInputTokens: 290000,
   };
   const adapter: CodexAppServerAdapter = {
     mode: "live",
@@ -213,9 +214,13 @@ it.each([
     const value = response.json();
     if (op === "claim" && value) {
       const job = claimedJob.parse(value);
-      expect(job.job.tokens).toBe(300000);
+      expect(job.job.tokens).toBe(500000);
+      expect(localWeightedUnits(intermediate, job.job.budget!)).toBe(1228185);
       expect(examJob.safeParse(job.job).success).toBe(false);
-      expect(examJob.safeParse({ ...job.job, tokens: 32000 }).success).toBe(true);
+      const { budget, ...hosted } = job.job;
+      expect(budget?.weightedLimit).toBe(1800000);
+      expect(examJob.safeParse({ ...hosted, tokens: 32000 }).success).toBe(true);
+      expect(examJob.safeParse({ ...hosted, tokens: 32001 }).success).toBe(false);
       expect(claimedJob.safeParse({ ...job, kind: "probe" }).success).toBe(false);
       const proof = { runId: job.runId, lease: job.lease, approval: job.approval };
       const rejected = await post("result", signedResult(proof, {
@@ -223,6 +228,11 @@ it.each([
         base: approvedBase, specHash, usage: intermediate,
       }));
       expect(rejected.statusCode).toBe(409);
+      const overLimit = await post("result", signedResult(proof, {
+        kind: "question", message: "Reported as a normal result above budget",
+        base: approvedBase, specHash, usage: last,
+      }));
+      expect(overLimit.statusCode).toBe(409);
     }
     return value;
   };
@@ -230,7 +240,7 @@ it.each([
   expect(await pollOnce(transport, repo, "execute", adapter)).toBe(run.id);
   const retained = ledger.load("live")!.tasks.find(({ id }) => id === task.id)!.execution!.runs[0];
   expect(retained).toMatchObject({
-    ...last, status: "interrupted", tokenLimit: 300000,
+    ...last, status: "interrupted", tokenLimit: 500000,
     local: { outcome: "interrupted", abortReason: "budget", budgetExceeded: { metric: crossing.metric, limit: crossing.limit } },
   });
 });

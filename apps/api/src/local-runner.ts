@@ -7,8 +7,8 @@ import {
 import { checkout, baseCommit, worktreeFor } from "./worktree.ts";
 import { plumbing, snapshot } from "./revision.ts";
 import { examFiles } from "./actions-exam.ts";
-import { digest, exceededBudget, localExamApproval, signedResult } from "./local-result.ts";
-import { LocalCodex } from "./codex.ts";
+import { digest, exceededBudget, localExamApproval, localWeightedUnits, signedResult, tokenCounters } from "./local-result.ts";
+import { InvalidLocalUsage, LocalCodex } from "./codex.ts";
 
 export type Post = (op: string, body: unknown) => Promise<unknown>;
 
@@ -52,14 +52,21 @@ async function implement(
     signal.throwIfAborted();
     await adapter.run(task, work.worktree, { emit() {} }, signal, fields => {
       signal.throwIfAborted();
-      for (const key of ["totalTokens", "inputTokens", "outputTokens", "cachedInputTokens",
-        "toolCalls", "toolFailures", "transportRetries"] as const) {
+      if (job.budget && tokenCounters.some(key => fields[key] !== undefined)) {
+        if (localWeightedUnits(fields, job.budget) === undefined ||
+            tokenCounters.some(key => fields[key]! < (usage[key] ?? 0))) {
+          control.abort("invalid_usage");
+          return;
+        }
+      }
+      for (const key of [...tokenCounters, "toolCalls", "toolFailures", "transportRetries"] as const) {
         const value = fields[key];
         if (value !== undefined) usage[key] = Math.max(usage[key] ?? 0, value);
       }
       Object.assign(run, fields);
-      if (exceededBudget(usage, job.tokens)) control.abort("budget");
+      if (exceededBudget(usage, job.tokens, job.budget)) control.abort("budget");
     });
+    if (job.budget && localWeightedUnits(usage, job.budget) === undefined) control.abort("invalid_usage");
     signal.throwIfAborted();
     const test = run.verification;
     if (run.examResult?.kind !== "done" || !test || test.file !== job.testFile ||
@@ -76,9 +83,13 @@ async function implement(
       files.push({ path, content: Buffer.from(text).toString("base64") });
     }
     return { ...common, ...run.examResult, verification: test, revision: s.revision, tree: s.tree, files };
-  } catch {
+  } catch (error) {
+    if (job.budget && error instanceof InvalidLocalUsage) control.abort("invalid_usage");
     const outcome = run.examResult;
-    if (signal.aborted) return { ...common, kind: "interrupted", message: "Local execution interrupted." };
+    if (job.budget && outcome?.kind === "question" && localWeightedUnits(usage, job.budget) === undefined)
+      control.abort("invalid_usage");
+    if (signal.aborted) return { ...common, kind: "interrupted", message: "Local execution interrupted.",
+      ...(signal.reason === "invalid_usage" ? { abortReason: "invalid_usage" } : {}) };
     if (outcome && outcome.kind !== "done")
       return { ...common, kind: outcome.kind, message: outcome.message };
     return { ...common, kind: "stuck", message: "Local checkout, scope or tests failed.",
@@ -88,13 +99,14 @@ async function implement(
 
 export async function pollOnce(
   post: Post, repo: string, kind: ClaimedJob["kind"],
-  adapter: CodexAppServerAdapter = new LocalCodex(), interval = 8000,
+  adapter: CodexAppServerAdapter = new LocalCodex(undefined, true), interval = 8000,
 ) {
   const claim = claimResponse.parse(await post("claim", claimRequest.parse({ kind })));
   if (!claim) return;
   const { runId, lease, approval, base, deadline, specHash, job } = claim;
   if (claim.kind !== kind || approval !== digest([specHash, localExamApproval(runId, base, deadline, job)]))
     throw Error("Unexpected claim.");
+  if (kind === "execute" && !job.budget) throw Error("Local Basic B budget policy required.");
   const proof: Reservation = reservation.parse({ runId, lease, approval });
   const control = new AbortController();
   const watchdog = new AbortController();
@@ -126,7 +138,7 @@ export async function pollOnce(
     });
     const result = kind === "probe" ? { ...proof, outcome: "acknowledged" } :
       signedResult(proof, await implement(repo, claim, adapter, control));
-    if (control.signal.aborted && control.signal.reason !== "budget") return;
+    if (control.signal.aborted && !["budget", "invalid_usage"].includes(control.signal.reason)) return;
     try {
       resultResponse.parse(await post("result", result));
     } catch {
