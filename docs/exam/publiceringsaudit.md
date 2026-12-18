@@ -1,6 +1,6 @@
 # Målrettet publiceringsgennemgang
 
-**GO for offentliggørelse efter ejerens særskilte handling.** Teknisk baseline er `471ce36`, og dokumentationen samles i kladde-PR #25. Ejeren har accepteret eksponering af sin commit-mailadresse, sit Windows-brugernavn, arbejdsstierne og de gennemgåede tekniske metadata. Ejeren har bekræftet, at Netlify Deploy Previews er deaktiveret. Audit fandt ingen credentiallækage eller konkrete logs, artefakter eller andre data, der skal fjernes. [PR #25](https://github.com/Dmikko/LivingFactory/pull/25) · [Teknisk evidens](../cloud-exam.md)
+**GO for offentliggørelse efter ejerens særskilte handling.** Den integrerede baseline er `54d0032` efter ejerens merge af PR #27. Den kørende tekniske baseline for de observerede #26-forsøg er `471ce36`. Dokumentationen samles i kladde-PR #25. Ejeren har accepteret eksponering af sin commit-mailadresse, sit Windows-brugernavn, arbejdsstierne og de gennemgåede tekniske metadata. Ejeren har bekræftet, at Netlify Deploy Previews er deaktiveret. Audit fandt ingen credentiallækage eller konkrete logs, artefakter eller andre data, der skal fjernes. [PR #25](https://github.com/Dmikko/LivingFactory/pull/25) · [Teknisk evidens](../cloud-exam.md)
 
 ## A · Sikkerhedsgates og fund
 
@@ -41,6 +41,12 @@ De trackede M2- og M3-billeder viser lokale arbejdsstier, herunder kontonavn i e
 ## Supplerende Lab-kontrol
 
 - **Lab-evidens.** De 28 filer fra Lab-bundtet blev gennemgået før integration. Kontrollen fandt ingen credentialværdier, personlige e-mailadresser eller lokale arbejdsstier. Eksporterne bruger interne eksempeladresser til Ollama og Neo4j og har ingen bundne credentials. GitHub-udtrækket indeholder afgrænsede krav, issue- og PR-referencer samt filstier. Ni inaktive workflows blev importeret i en separat n8n-container uden netværk, driftsdatabase eller credentials. Eksperimenterne blev ikke kørt igen, og den aktive Lab- og Neo4j-tilstand blev bevaret. [Lab-guide og evidens](lab/README.md)
+
+## Afsluttet Basic B og supplerende audit
+
+- LF-04 satte `Done` automatisk på #26 kl. 02:53:28 UTC. Det var 44 sekunder efter ejerens merge af PR #27 til `54d0032fd09baf96805b0df0b33fcc4fde4f27d7`. Kildedata, beregninger og reproduktion er samlet i [Basic B-målingerne](metrics/README.md).
+- Begge #26-forsøg kørte via den samme lokale runnerprofil fra ejerens hjemme-PC. Lokale worktrees, Codex-sessionernes arbejdsmappemetadata og Core-kvitteringerne blev sammenholdt. Ingen værtsnavne, kontonavne, maskin-ID’er, sessions-ID’er eller credentialværdier er medtaget som maskinbevis.
+- V2-pakken indeholder fire gennemgåede tekstfiler, som består af scripts, README og GitHub-baseret snapshot. Credential- og persondatamønstre matchede ikke. Tre nye Quality-logarkiver med 45 tekstfiler samt #26- og PR #27-diskussionerne gav heller ingen credentialmatch. De tre CI-artefaktarkiver indeholder 21 browserbilleder. De er inventariseret, mens den tidligere visuelle gennemgang gælder dens oprindelige udsnit. [Quality på den integrerede baseline](https://github.com/Dmikko/LivingFactory/actions/runs/50212809094)
 
 ## Minimal plan
 

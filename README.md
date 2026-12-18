@@ -79,7 +79,7 @@ Install a browser with `npx playwright install chromium` before running E2E. On 
 
 ## Protected staging and exam
 
-The academic handoff uses the original [LivingFactory repository](https://github.com/Dmikko/LivingFactory). The verified technical baseline is `milestone/review-integration` at [`471ce36`](https://github.com/Dmikko/LivingFactory/commit/471ce36). Original issues, pull requests, comments and Actions runs are the evidence of record.
+The academic handoff uses the original [LivingFactory repository](https://github.com/Dmikko/LivingFactory). The integrated exam baseline is `milestone/review-integration` at [`54d0032`](https://github.com/Dmikko/LivingFactory/commit/54d0032fd09baf96805b0df0b33fcc4fde4f27d7). The live runs in the evidence were pinned to their recorded bases. Original issues, pull requests, comments and Actions runs are the evidence of record.
 
 | Start here | What it covers |
 | --- | --- |
@@ -87,10 +87,11 @@ The academic handoff uses the original [LivingFactory repository](https://github
 | [Architecture](ARCHITECTURE.md#protected-staging) and [Queue Board example](examples/queue-board) | Implemented system boundaries, human approvals and the example project used in the exam. Run the example using [the commands below](#run-the-queue-board-example). |
 | [LF-01–LF-04 exports](workflows/exam) and [workflow responsibilities](ARCHITECTURE.md#workflow-responsibilities) | n8n intake, dispatch, results and PR/QA reconciliation. |
 | [Exam evidence matrix](docs/cloud-exam.md#evidence-matrix) and [verifier runbook](docs/protected-staging.md#local-basic-b-verifier-on-oracle) | Basic A issue/PR pairs, Basic B verification and schedule-triggered intake. |
+| [Basic B metrics](docs/exam/metrics/README.md) | Four observed cases and their source links. #26 reached `Done` 44 seconds after merge. The separate `check26.mjs` check passed all 9,331 input lists. |
 | [Lab workflows and evidence](docs/exam/lab/README.md) | Four supplemental n8n experiments with workflow exports, saved observations and offline verification. |
 | [Publication audit](docs/exam/publiceringsaudit.md) | Owner decisions and the checks for changing repository visibility. |
 
-[Issue #24](https://github.com/Dmikko/LivingFactory/issues/24) ends at `Ready for approval` and is intake evidence. [Issue #21](https://github.com/Dmikko/LivingFactory/issues/21) and [PR #22](https://github.com/Dmikko/LivingFactory/pull/22) record Basic B through independent verification, owner merge and `Done`. Protected staging and n8n runtime links require their corresponding access. Report v5 is the final submission. When available, place it at `docs/exam/rapport.pdf`.
+[Issue #24](https://github.com/Dmikko/LivingFactory/issues/24) ends at `Ready for approval` and is intake evidence. [Issue #21](https://github.com/Dmikko/LivingFactory/issues/21) and [PR #22](https://github.com/Dmikko/LivingFactory/pull/22) record Basic B through independent verification, owner merge and `Done`. [Issue #26](https://github.com/Dmikko/LivingFactory/issues/26) and [PR #27](https://github.com/Dmikko/LivingFactory/pull/27) add the observed question, owner reply, fresh approval, independent verification and automatic `Done` after owner merge. Both #26 attempts ran through the local runner on the operator's home Windows PC. Protected staging and n8n runtime links require their corresponding access. Report v5 is the final submission. When available, place it at `docs/exam/rapport.pdf`.
 
 ### Run the Queue Board example
 

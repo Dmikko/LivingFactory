@@ -77,7 +77,7 @@ The Git tree and Node test receipt must match the approved step scope. The Docke
 
 ## Protected staging
 
-The exam baseline is `milestone/review-integration` at `471ce36`. Netlify serves the protected Hub. Oracle runs Caddy, the OAuth gateway, Fastify Core, n8n, PostgreSQL and an independent verifier. The Basic B coding process runs on the operator's laptop. [Exam evidence](docs/cloud-exam.md) · [Staging runbook](docs/protected-staging.md)
+The exam baseline is `milestone/review-integration` at `471ce36`. Netlify serves the protected Hub. Oracle runs Caddy, the OAuth gateway, Fastify Core, n8n, PostgreSQL and an independent verifier. The Basic B coding process runs on the operator's computer. [Exam evidence](docs/cloud-exam.md) · [Staging runbook](docs/protected-staging.md)
 
 ```mermaid
 flowchart TD
@@ -109,7 +109,7 @@ flowchart TD
         Broker -->|"Read-only candidate"| Docker
     end
 
-    subgraph Laptop["Operator laptop · Basic B execution"]
+    subgraph Laptop["Operator workstation · Basic B execution"]
         Runner["Outbound runner · job lease"]
         Agent["Sandboxed Codex App Server<br/>pinned Git worktree"]
         Runner <-->|"Approved scope, result and usage"| Agent
@@ -133,14 +133,14 @@ Core is the single PostgreSQL writer. It persists the validated event stream and
 | Workflow | Responsibility | Observed staging state after M4.1 |
 | --- | --- | --- |
 | [LF-01](workflows/exam/LF-01.json) | Poll for eligible Issues, acquire a Core claim, refine with the configured model, validate the schema and submit the result. Core publishes the specification and advances the label to `Ready for approval`. | Timer-triggered execution `53120` delivered one specification. The workflow was deactivated after the one-shot test. |
-| [LF-02](workflows/exam/LF-02.json) | Poll dispatch candidates. Core validates the owner's `Approved` event against the current specification, pins the base SHA, changed-file scope, designated test, budget and deadline, then records `Building`. | Active. Basic A records the manual handoff. In local Basic B, Core makes the approved work available for the laptop's outbound lease. |
+| [LF-02](workflows/exam/LF-02.json) | Poll dispatch candidates. Core validates the owner's `Approved` event against the current specification, pins the base SHA, changed-file scope, designated test, budget and deadline, then records `Building`. | Active. Basic A records the manual handoff. In local Basic B, Core makes the approved work available for the local runner's outbound lease. |
 | [LF-03](workflows/exam/LF-03.json) | Reconcile execution results and question or failure outcomes. Core retains the result and directs the case to human input or `Stuck` when needed. | Active. A retry requires fresh human approval. |
 | [LF-04](workflows/exam/LF-04.json) | Reconcile the PR and human QA. Core can publish a verified Basic B branch and PR once, flag edits to existing tests, transition to `Your QA` and record `Done` after the owner merges the verified head. | Active. It reconciled bot-created PR #22 through the owner merge and `Done`. |
 
 ### Human approvals and execution paths
 
 - **Basic A.** The owner reviews the refined specification and applies `Approved`. The operator starts the coding session, opens the PR against the canonical branch and controls the merge after QA. LF-04 reconciles the manually opened PR. [Basic A evidence](docs/cloud-exam.md#evidence-matrix)
-- **Basic B.** The same approval gate creates an eligible job. The laptop runner polls outbound over HTTPS and leases one job. Its Codex App Server starts from the approved SHA in a dedicated worktree, installs locked dependencies from the local npm cache with scripts disabled and runs the approved Node test. Core validates the submitted revision, requests independent Oracle tests and publishes the PR through the GitHub App after verification. The owner controls the QA decision and merge. LF-04 records the merge of the exact verified head as `Done`. [Runner](scripts/local-runner.mjs) · [Core lifecycle](apps/api/src/exam.ts) · [Independent receipt and QA](https://github.com/Dmikko/LivingFactory/pull/22)
+- **Basic B.** The same approval gate creates an eligible job. The local runner polls outbound over HTTPS and leases one job. Its Codex App Server starts from the approved SHA in a dedicated worktree, installs locked dependencies from the local npm cache with scripts disabled and runs the approved Node test. Core validates the submitted revision, requests independent Oracle tests and publishes the PR through the GitHub App after verification. The owner controls the QA decision and merge. LF-04 records the merge of the exact verified head as `Done`. [Runner](scripts/local-runner.mjs) · [Core lifecycle](apps/api/src/exam.ts) · [Independent receipt and QA](https://github.com/Dmikko/LivingFactory/pull/22)
 - **M4.1 refinement acceptance.** The scoped one-shot test allowed LF-01 to reach `Ready for approval` for issue #24 with execution dispatch disabled. The original issue scope and workflow settings were restored afterward. [One-shot evidence](docs/cloud-exam.md#lf-01-implementation-and-live-evidence)
 - **GitHub Actions adapter.** The repository also contains the earlier hosted runner and an independently verified offline rehearsal. Hosted exam Actions was disabled in the staging configuration verified for Basic B. [Hosted runner workflow](.github/workflows/factory-exam.yml) · [Offline acceptance](docs/protected-staging.md#m56b-github-actions-acceptance)
 
