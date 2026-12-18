@@ -1,0 +1,115 @@
+{
+  "name": "Living Factory · Qwen Review Lab",
+  "nodes": [
+    {
+      "id": "95896593-2e19-4921-a9a8-6d0d4d48faaf",
+      "name": "Manual review",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "f6d91fcd-1253-4566-820a-25f6217b4f9d",
+      "name": "Two synthetic patches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return ['if (!title) throw Error();','if (!title.trim()) throw Error();'].map((patch,i)=>({json:{patch,expected:i===0?'REVISE':'PASS'}}));"
+      }
+    },
+    {
+      "id": "6c63f243-a250-42c6-bb0e-284c26b0a4fa",
+      "name": "Qwen advisory review",
+      "type": "@n8n/n8n-nodes-langchain.ollama",
+      "typeVersion": 1,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "resource": "text",
+        "operation": "message",
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "qwen3:4b-instruct"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "user",
+              "content": "={{ 'Review this JavaScript guard. title is always a string. Reject empty strings AND whitespace-only strings, accept nonblank titles. Guard: ' + $json.patch }}"
+            }
+          ]
+        },
+        "simplify": true,
+        "options": {
+          "think": false,
+          "temperature": 0,
+          "num_predict": 100,
+          "system": "Reply with PASS or REVISE as the first word, followed by one sentence explaining the verdict. PASS only if all requirements hold."
+        }
+      }
+    },
+    {
+      "id": "fdace7be-146a-4bc3-a1de-437ba5822944",
+      "name": "Compare with expected decisions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const tests=$('Two synthetic patches').all();return $input.all().map(({json},i)=>{const reply=json.content||json.message?.content||json.text||json.response||'';const verdict=reply.match(/PASS|REVISE/)?.[0]||'UNKNOWN';return {json:{...tests[i].json,reply,verdict,correct:verdict===tests[i].json.expected}};});"
+      }
+    }
+  ],
+  "connections": {
+    "Manual review": {
+      "main": [
+        [
+          {
+            "node": "Two synthetic patches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Two synthetic patches": {
+      "main": [
+        [
+          {
+            "node": "Qwen advisory review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qwen advisory review": {
+      "main": [
+        [
+          {
+            "node": "Compare with expected decisions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

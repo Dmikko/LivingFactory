@@ -1,0 +1,55 @@
+{
+  "name": "Living Factory · Memory v4 · Index check",
+  "nodes": [
+    {
+      "id": "c0cc27dc-38e6-4495-b937-2a3df8756186",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "75accca0-066d-4727-9c43-63edd997a9ad",
+      "name": "Check names",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://neo4j:7474/db/neo4j/tx/commit",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"statements\":[{\"statement\":\"SHOW INDEXES YIELD name,state WHERE name='lf_queue_v4_embeddings' RETURN name,state\"},{\"statement\":\"MATCH (t:LFQueueTaskV4 {repo:'Dmikko/LivingFactory'})-[r:LF_DELIVERED_BY]->(p:LFQueuePRV4)-[c:LF_CHANGED]->(f:LFQueueFileV4) RETURN count(distinct t),count(distinct p),count(distinct f),count(distinct r),count(distinct c)\"}]}",
+        "options": {
+          "timeout": 180000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Check names",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

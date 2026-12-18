@@ -1,6 +1,6 @@
 # Living Factory — eksamensrapport
 
-Første udkast · 11. december 2026
+**Arkiveret udkast fra 11. december 2026. Brug den [godkendte eksamensrapport](rapport.pdf).** Casestatus og resultater nedenfor er historiske. Se den aktuelle [afleveringsevidens](../cloud-exam.md#evidence-matrix).
 
 ## 1. Arkitektur og valg af agent
 
@@ -30,7 +30,7 @@ Den hostede agent kan ændre filer i en isoleret worktree. Den har hverken GitHu
 | **Staging, Hub og database** | Operatøren loggede ind. 3D Hub, Demo, historiske revisioner og SSE-genforbindelse var observeret. Core viste samme historik efter genstart. | Visning og persistens kan demonstreres på den hostede installation. [Browseraccept](../protected-staging.md#m56a-socket-free-staging) |
 | **Staging, refinement** | n8n `43300` brugte 349 input- og 308 outputtokens. Modellen leverede et svar, men en JSON-mapping stoppede publiceringen. Core genbrugte det gemte svar og publicerede det én gang. `43337` brugte 822 input- og 300 outputtokens og udgav revisionen efter ejerfeedback. | Gendannelsen undgik et ekstra modelkald. De oprindelige spørgsmål og ejerens svar udgør et konkret reviewspor. [Evidensmatrix](../cloud-exam.md#evidence-matrix) |
 | **Staging, offline Actions** | Run `48124603264` tog 91 sekunder. Den uafhængige verifier bestod 1/1 test. Et tidligt HTTP 404 slog afstemningen fejl. Core genfandt det samme afsluttede job, verificerede artefaktet og bevarede revisionsresultatet efter genstart. | Det dokumenterer afvikling, verifikation og genoptagelse uden ekstra dispatch. Kørslen havde nul modelinferens. [Actions-kørsel](https://github.com/Dmikko/LivingFactory/actions/runs/48124603264) · [Recovery](../protected-staging.md#m56b-github-actions-acceptance) |
-| **Live-acceptance udestår** | Den fulde kæde fra ejerens `Approved` over et reelt Codex-modelkald til verificeret PR og menneskelig QA er endnu ikke observeret. | Der er nul dokumenterede, fuldførte eksamenspar. Issue #2 er første kandidat. [Acceptstatus](../cloud-exam.md#last-verified-staging-release) |
+| **Live-acceptance udestår** | Den fulde kæde fra ejerens `Approved` over et reelt Codex-modelkald til verificeret PR og menneskelig QA er endnu ikke observeret. | Der er nul dokumenterede, fuldførte eksamenspar. Issue #2 er første kandidat. [Acceptstatus](../cloud-exam.md#evidence-matrix) |
 
 De to konkrete fejl opstod ved overgange mellem systemer. JSON-mappingen kunne repareres med det gemte svar, fordi Core kontrollerede, at claim og input stadig tilhørte samme Issue. GitHub-opslaget kunne genoptages, fordi den eksisterende kørsel havde varig identitet. Operatørens vigtigste indgreb var at afklare krav og træffe beslutning om kontrolleret recovery. En samlet vurdering kræver fem rigtige cases med Issue, PR, observeret udfald, test, tid og indgreb. Resultater og eventuelle omkostninger indsættes efter afvikling. [Opgaveforslag og fuld evidensmatrix](../cloud-exam.md)
 

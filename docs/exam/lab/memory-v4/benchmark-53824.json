@@ -1,0 +1,98 @@
+[
+  {
+    "q": "What happens when the queue reaches its maximum capacity and I try to add a sixth task?",
+    "expect": 11,
+    "ranked": [
+      {
+        "issue": 11,
+        "score": 0.6532299730372452
+      },
+      {
+        "issue": 7,
+        "score": 0.5935810698664035
+      },
+      {
+        "issue": 5,
+        "score": 0.571832128862067
+      },
+      {
+        "issue": 14,
+        "score": 0.5344428803484195
+      },
+      {
+        "issue": 21,
+        "score": 0.521387370397601
+      },
+      {
+        "issue": 9,
+        "score": 0.5190525119364756
+      }
+    ],
+    "hit": true,
+    "dimensions": 1024
+  },
+  {
+    "q": "How do we calculate estimated waiting time from the position in line?",
+    "expect": 9,
+    "ranked": [
+      {
+        "issue": 9,
+        "score": 0.6902045476036112
+      },
+      {
+        "issue": 7,
+        "score": 0.5262137688924008
+      },
+      {
+        "issue": 11,
+        "score": 0.4866846724144456
+      },
+      {
+        "issue": 21,
+        "score": 0.45340210736667036
+      },
+      {
+        "issue": 5,
+        "score": 0.4329835283042512
+      },
+      {
+        "issue": 14,
+        "score": 0.4196881615280307
+      }
+    ],
+    "hit": true,
+    "dimensions": 1024
+  },
+  {
+    "q": "Remove one waiting task and keep the next task. Which regression previously failed?",
+    "expect": 21,
+    "ranked": [
+      {
+        "issue": 21,
+        "score": 0.5109170602100698
+      },
+      {
+        "issue": 7,
+        "score": 0.4896018632706882
+      },
+      {
+        "issue": 11,
+        "score": 0.440567967407068
+      },
+      {
+        "issue": 9,
+        "score": 0.4405439527366227
+      },
+      {
+        "issue": 14,
+        "score": 0.41348673332584085
+      },
+      {
+        "issue": 5,
+        "score": 0.378587917555765
+      }
+    ],
+    "hit": true,
+    "dimensions": 1024
+  }
+]

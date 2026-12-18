@@ -1,0 +1,26 @@
+[
+  {
+    "issue": 11,
+    "pr": 12,
+    "q": "What happens when the queue reaches its maximum capacity and I try to add a sixth task?",
+    "prompt": "{\"request\":\"What happens when the queue reaches its maximum capacity and I try to add a sixth task?\",\"reference\":{\"issue\":11,\"description\":\"Implement a fixed queue capacity of five tasks in the queue-board FIFO logic, enforcing it in code without altering existing task behaviors or UI status text.\",\"acceptance\":\"Queue accepts at most five tasks; add(title) rejects a sixth without altering queue state, order, titles, positions, statuses, or wait estimates.\",\"previousFailure\":null}}",
+    "answer": "#11 The queue rejects a sixth task addition when the maximum capacity of five is reached, resulting in no change to the queue state, order, titles, positions, statuses, or wait estimates. PreviousFailure does not exist.",
+    "cited": true
+  },
+  {
+    "issue": 9,
+    "pr": 10,
+    "q": "How do we calculate estimated waiting time from the position in line?",
+    "prompt": "{\"request\":\"How do we calculate estimated waiting time from the position in line?\",\"reference\":{\"issue\":9,\"description\":\"Add an estimated wait time display to each FIFO queue task line on the queue-board UI, calculated as (position - 1) * 5 minutes, with a clear note that this is a fixed assumption, not a measured duration. Update estimates immediately upon task addition or finishing the next task, showing 'Est. wait: X min' next to each task's name, position, and status. Preserve all existing queue behaviors and text formatting.\",\"acceptance\":\"Each task line shows 'Est. wait: X min' with X = (position - 1)*5, readable and adjacent to existing info.\",\"previousFailure\":null}}",
+    "answer": "#9: The estimated waiting time for each task in a FIFO queue is calculated as (position - 1) * 5 minutes. Result: For a task at position 3, the estimated wait time is 10 minutes. PreviousFailure: None.",
+    "cited": true
+  },
+  {
+    "issue": 21,
+    "pr": 22,
+    "q": "Remove one waiting task and keep the next task. Which regression previously failed?",
+    "prompt": "{\"request\":\"Remove one waiting task and keep the next task. Which regression previously failed?\",\"reference\":{\"issue\":21,\"description\":\"Add a Remove button to each waiting task in the queue-board to allow users to delete specific waiting tasks while preserving the next task and FIFO order.\",\"acceptance\":\"Remove button appears only on waiting tasks, not on next tasks.\",\"previousFailure\":\"First attempt failed two Playwright checks. Expected queue snapshots included Remove button text, but assertions read only the detail span.\"}}",
+    "answer": "#21: The regression previously failed because the Playwright checks expected queue snapshots to include the \"Remove button\" text, but the assertions only read the detail span, missing the button element entirely. Result: 2 out of 2 Playwright checks failed.",
+    "cited": true
+  }
+]

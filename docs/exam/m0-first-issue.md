@@ -1,5 +1,7 @@
 # Første Basic A-leverance
 
+Dette er den historiske kladde til den første Basic A-opgave. Se [Issue #5](https://github.com/Dmikko/LivingFactory/issues/5) og [PR #6](https://github.com/Dmikko/LivingFactory/pull/6) for den udførte leverance.
+
 ## Issue-kladde til ejeren
 
 **Titel** · Queue-board skal vise og afslutte navngivne opgaver i FIFO-rækkefølge
