@@ -79,7 +79,18 @@ Install a browser with `npx playwright install chromium` before running E2E. On 
 
 ## Protected staging and exam
 
-The canonical exam baseline is `milestone/review-integration` at `471ce36`. Basic A delivered five manually published and owner-merged Queue Board changes. Basic B used the outbound local Codex runner, independent Oracle verification and Factory bot publication. The owner merged PR #22 and LF-04 recorded `Done`. LF-01 verified scheduled intake on [Issue #24](https://github.com/Dmikko/LivingFactory/issues/24). The minute trigger ran once in the approved test window and the issue reached `Ready for approval`. LF-01 returned to its inactive staging setting afterward. [Exam evidence and workflow status](docs/cloud-exam.md) · [Protected staging runbook](docs/protected-staging.md)
+The academic handoff uses the original [LivingFactory repository](https://github.com/Dmikko/LivingFactory). The verified technical baseline is `milestone/review-integration` at [`471ce36`](https://github.com/Dmikko/LivingFactory/commit/471ce36). Original issues, pull requests, comments and Actions runs are the evidence of record.
+
+| Start here | What it covers |
+| --- | --- |
+| [Local installation](#start-locally) and [demo steps](#explore-the-factory) | A credential-free run of the Factory and its Demo lifecycle. |
+| [Architecture](ARCHITECTURE.md#protected-staging) and [Queue Board example](examples/queue-board) | Implemented system boundaries, human approvals and the example project used in the exam. Run the example using [the commands below](#run-the-queue-board-example). |
+| [LF-01–LF-04 exports](workflows/exam) and [workflow responsibilities](ARCHITECTURE.md#workflow-responsibilities) | n8n intake, dispatch, results and PR/QA reconciliation. |
+| [Exam evidence matrix](docs/cloud-exam.md#evidence-matrix) and [verifier runbook](docs/protected-staging.md#local-basic-b-verifier-on-oracle) | Basic A issue/PR pairs, Basic B verification and schedule-triggered intake. |
+| [Lab workflows and evidence](docs/exam/lab/README.md) | The import guide and index for the separately supplied Lab files. |
+| [Publication audit](docs/exam/publiceringsaudit.md) | Owner decisions and the checks for changing repository visibility. |
+
+[Issue #24](https://github.com/Dmikko/LivingFactory/issues/24) ends at `Ready for approval` and is intake evidence. [Issue #21](https://github.com/Dmikko/LivingFactory/issues/21) and [PR #22](https://github.com/Dmikko/LivingFactory/pull/22) record Basic B through independent verification, owner merge and `Done`. Protected staging and n8n runtime links require their corresponding access. Report version 4 is the current exam report. Its submission copy is supplied separately.
 
 ### Run the Queue Board example
 
