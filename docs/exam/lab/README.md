@@ -1,14 +1,27 @@
-# n8n Lab workflows and evidence
+# Living Factory · Supplerende n8n-forsøg
 
-This directory is ready for the separately supplied Lab files. No Lab workflow or execution evidence has been received yet. The [exam workflows](../../../workflows/exam) and the [verified exam evidence](../../cloud-exam.md#evidence-matrix) are maintained independently.
+Forsøgene er manuelle og adskilt fra [LF-01–LF-04](../../../workflows/exam) og de [operationelle Basic A/B-leverancer](../../cloud-exam.md#evidence-matrix). Lab-forsøgene udfører ingen kodegodkendelser, GitHub-PR-publicering eller merges.
 
-## Add a Lab workflow
+| Version og vejledning | Gemt evidens | Afgrænsning |
+| --- | --- | --- |
+| [Lab v1 · Procesprototype og review](lab/README.md) | [53618](lab/LF-Lab-53618.json) dokumenterer 12 simulerede scenarier i en prototype med 163 noder. [53657](lab/LF-Qwen-53657.json) dokumenterer et særskilt lokalt reviewforsøg. | Procesintegrationen og scenarierne er simulerede. Review ser to konstruerede kodeeksempler. Qwen overså fejlen i varianten uden trim. |
+| [Lab v2 · Qwen i procesprototypen](lab-v2/LF-v2.md) | [53716 og 53720](lab-v2/LF-Qwen-v2-evidence.json) dokumenterer afvist modeloutput og derefter 12/12 forventede scenarieudfald. | Refinement og review er reelle lokale Qwen-kald. Øvrige eksterne integrationer er simulerede. AI-review godkendte også den fejlbehæftede variant. Den deterministiske test stoppede den. |
+| [Lab v3 · Værktøjsvalg](tool-lab-v3/README.md) | [53743](tool-lab-v3/LF-53743.json) dokumenterer 3/3 korrekte værktøjsvalg fra den lokale Qwen-agent. | De tre værktøjer bruger faste referenceoplysninger. Et korrekt valg beviser kun det afgrænsede værktøjsvalg. |
+| [Lab v4 · Vedvarende Neo4j-hukommelse og RAG](memory-v4/README.md) | [53843](memory-v4/graph-counts-53843.json) tæller seks historiske opgaver, seks PR’er, fire filer og 30 relationer. [53844](memory-v4/graph-53844.json) gav 3/3 korrekte førstepladser med BGE-M3-vektorer på 1024 dimensioner og Qwen-baseret RAG. [Kildeudtrækket](memory-v4/sources.json) indeholder 30 acceptkriterier. | Afgrænset GitHub-udtræk uden automatisk LF-01–LF-04-synkronisering. Rangering og svar vurderes særskilt. #11 omfortolkede returværdien, og #21 gjorde en historisk testfejl til et nyt krav. |
 
-1. Create a subdirectory for the Lab and place the importable workflow in `workflow.json`. Export it inactive. Preserve the node graph and workflow settings needed to reproduce the Lab. Replace instance-specific addresses with placeholders where practical, and include only portable credential references by name.
-2. Add a `README.md` for the Lab with its purpose, setup, safe input, expected output and any actual execution evidence. Record the observed trigger, date, run reference and result. Label a fixture or dry run explicitly. Put supporting, reviewed screenshots or excerpts in the same subdirectory.
-3. Before adding files to Git, check workflow settings and parameters, screenshots, logs and examples for credentials, session material and private input. Keep raw or private evidence outside the repository. Check that the JSON parses, references resolve and the export imports inactive into an isolated n8n workspace. Validate execution only within the Lab’s approved scope.
-4. Link each reviewed Lab below. Keep its evidence separate from the exam acceptance cases and keep the original run references as provenance.
+## Importér i et isoleret Lab-miljø
 
-## Lab index
+| Lab | Importér kun disse workflowfiler |
+| --- | --- |
+| V1 | [LF-Full-Pipeline-Lab.json](lab/LF-Full-Pipeline-Lab.json), [LF-Qwen-Review.json](lab/LF-Qwen-Review.json) |
+| V2 | [LF-Full-Pipeline-Lab-v2.json](lab-v2/LF-Full-Pipeline-Lab-v2.json) |
+| V3 | [LF-Tool-Lab-v3.json](tool-lab-v3/LF-Tool-Lab-v3.json) |
+| V4 | [bench.json](memory-v4/bench.json), [rag.json](memory-v4/rag.json), [ing.json](memory-v4/ing.json), [pre.json](memory-v4/pre.json), [graph.json](memory-v4/graph.json) |
 
-Awaiting the supplied files. This index will link reviewed Lab folders once they are added.
+Alle ni eksporter er inaktive og blev importeret og eksporteret igen i en separat n8n-container uden netværk, driftsdatabase eller credentials. Ingen workflow blev aktiveret eller kørt under importkontrollen. Resultat-JSON og `sources.json` er evidensfiler.
+
+Bind egne testforbindelser i det isolerede miljø. Modellernes navne er `qwen3:4b-instruct` og `bge-m3:latest`. Tilpas de interne Ollama- og Neo4j-eksempeladresser til testnetværket. Brug kun en særskilt testdatabase til flows, der skriver grafdata eller opretter indeks. Bind læseadgang til opslag og afgræns skriveadgangen til importen. Gem credentialværdier, rå private input og sessioner uden for Git.
+
+## Kontrollér de gemte udfald
+
+Kør `node verify.mjs` fra `docs/exam/lab/`. Testen kontrollerer de gemte udfald, værktøjsvalg, graf- og retrievalreferencer samt eksportstruktur uden modelkald eller databaseforbindelse. Modelsvarets faglige begrænsninger er dokumenteret i de enkelte vejledninger. Bevar filnavne, mappestruktur og oprindelige kørselshenvisninger, når evidensen suppleres.

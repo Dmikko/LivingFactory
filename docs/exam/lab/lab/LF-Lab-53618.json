@@ -1,0 +1,624 @@
+{
+  "type": "Simulation only. External systems, AI and owner decisions are fixtures.",
+  "execution": {
+    "id": "53618",
+    "workflowId": "99VNpESJj4Ctijeh",
+    "mode": "manual",
+    "status": "success",
+    "startedAt": "2026-12-18T00:54:46.809Z",
+    "stoppedAt": "2026-12-18T00:54:47.957Z",
+    "retryOf": null,
+    "retrySuccessId": null,
+    "waitTill": null
+  },
+  "results": [
+    {
+      "label": "Normal",
+      "expected": "Done",
+      "simulation": true,
+      "task": "Afvis tomme opgavetitler",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "tests": true,
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Your QA",
+        "Done"
+      ],
+      "state": "Done",
+      "context": {
+        "task": "Afvis tomme opgavetitler",
+        "paths": [
+          "queue.test.mjs"
+        ]
+      },
+      "spec": {
+        "what": "Afvis tomme opgavetitler",
+        "acceptance": [
+          "Tom titel afvises"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 1,
+      "prompt": "Afvis tomme opgavetitler | Tom titel afvises",
+      "inScope": true,
+      "flagged": false,
+      "verified": true,
+      "verifiedHead": "demo-sha",
+      "publishable": true,
+      "qaHead": "demo-sha",
+      "mergedHead": "demo-sha",
+      "outcome": "Done",
+      "pass": true
+    },
+    {
+      "label": "Testændring",
+      "expected": "Done",
+      "simulation": true,
+      "task": "Afvis tomme opgavetitler",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "tests": true,
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Your QA",
+        "Done"
+      ],
+      "existing": true,
+      "state": "Done",
+      "context": {
+        "task": "Afvis tomme opgavetitler",
+        "paths": [
+          "queue.test.mjs"
+        ]
+      },
+      "spec": {
+        "what": "Afvis tomme opgavetitler",
+        "acceptance": [
+          "Tom titel afvises"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 1,
+      "prompt": "Afvis tomme opgavetitler | Tom titel afvises",
+      "inScope": true,
+      "flagged": true,
+      "verified": true,
+      "verifiedHead": "demo-sha",
+      "publishable": true,
+      "qaHead": "demo-sha",
+      "mergedHead": "demo-sha",
+      "outcome": "Done",
+      "pass": true
+    },
+    {
+      "label": "Spørgsmål",
+      "expected": "Done",
+      "simulation": true,
+      "task": "Afvis tomme opgavetitler",
+      "owner": true,
+      "approval": 2,
+      "revision": 2,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "tests": true,
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Waiting for you",
+        "Approved",
+        "Building",
+        "Your QA",
+        "Done"
+      ],
+      "question": true,
+      "state": "Done",
+      "context": {
+        "task": "Afvis tomme opgavetitler",
+        "paths": [
+          "queue.test.mjs"
+        ]
+      },
+      "spec": {
+        "what": "Afvis tomme opgavetitler",
+        "acceptance": [
+          "Tom titel afvises"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 2,
+      "prompt": "Afvis tomme opgavetitler | Afvis også whitespace | Tom titel afvises",
+      "answer": "Afvis også whitespace",
+      "inScope": true,
+      "flagged": false,
+      "verified": true,
+      "verifiedHead": "demo-sha",
+      "publishable": true,
+      "qaHead": "demo-sha",
+      "mergedHead": "demo-sha",
+      "outcome": "Done",
+      "pass": true
+    },
+    {
+      "label": "Testfejl",
+      "expected": "Stuck",
+      "simulation": true,
+      "task": "Afvis tomme opgavetitler",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "tests": false,
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Stuck"
+      ],
+      "state": "Stuck",
+      "context": {
+        "task": "Afvis tomme opgavetitler",
+        "paths": [
+          "queue.test.mjs"
+        ]
+      },
+      "spec": {
+        "what": "Afvis tomme opgavetitler",
+        "acceptance": [
+          "Tom titel afvises"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 1,
+      "prompt": "Afvis tomme opgavetitler | Tom titel afvises",
+      "inScope": true,
+      "flagged": false,
+      "verified": false,
+      "outcome": "Stuck",
+      "pass": true
+    },
+    {
+      "label": "Forkert SHA",
+      "expected": "Stuck",
+      "simulation": true,
+      "task": "Afvis tomme opgavetitler",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "tests": true,
+      "head": "demo-sha",
+      "receipt": "other",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Stuck"
+      ],
+      "state": "Stuck",
+      "context": {
+        "task": "Afvis tomme opgavetitler",
+        "paths": [
+          "queue.test.mjs"
+        ]
+      },
+      "spec": {
+        "what": "Afvis tomme opgavetitler",
+        "acceptance": [
+          "Tom titel afvises"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 1,
+      "prompt": "Afvis tomme opgavetitler | Tom titel afvises",
+      "inScope": true,
+      "flagged": false,
+      "verified": false,
+      "outcome": "Stuck",
+      "pass": true
+    },
+    {
+      "label": "Scope",
+      "expected": "Stuck",
+      "simulation": true,
+      "task": "Afvis tomme opgavetitler",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        ".github/workflows/test.yml"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "tests": true,
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Stuck"
+      ],
+      "state": "Stuck",
+      "context": {
+        "task": "Afvis tomme opgavetitler",
+        "paths": [
+          "queue.test.mjs"
+        ]
+      },
+      "spec": {
+        "what": "Afvis tomme opgavetitler",
+        "acceptance": [
+          "Tom titel afvises"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 1,
+      "prompt": "Afvis tomme opgavetitler | Tom titel afvises",
+      "inScope": false,
+      "flagged": false,
+      "outcome": "Stuck",
+      "pass": true
+    },
+    {
+      "label": "Budget",
+      "expected": "Stuck",
+      "simulation": true,
+      "task": "Afvis tomme opgavetitler",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 1900000,
+      "budget": 1800000,
+      "tests": true,
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Stuck"
+      ],
+      "state": "Stuck",
+      "context": {
+        "task": "Afvis tomme opgavetitler",
+        "paths": [
+          "queue.test.mjs"
+        ]
+      },
+      "spec": {
+        "what": "Afvis tomme opgavetitler",
+        "acceptance": [
+          "Tom titel afvises"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": -100000,
+      "attempt": 1,
+      "prompt": "Afvis tomme opgavetitler | Tom titel afvises",
+      "outcome": "Stuck",
+      "pass": true
+    },
+    {
+      "label": "Forkert ejer",
+      "expected": "Denied",
+      "simulation": true,
+      "task": "Afvis tomme opgavetitler",
+      "owner": false,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "tests": true,
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [],
+      "outcome": "Denied",
+      "pass": true
+    },
+    {
+      "label": "Dublet",
+      "expected": "Duplicate",
+      "simulation": true,
+      "task": "Afvis tomme opgavetitler",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "tests": true,
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [],
+      "duplicate": true,
+      "outcome": "Duplicate",
+      "pass": true
+    },
+    {
+      "label": "Tom opgave",
+      "expected": "Invalid",
+      "simulation": true,
+      "task": "",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "tests": true,
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining"
+      ],
+      "state": "Refining",
+      "context": {
+        "task": "",
+        "paths": [
+          "queue.test.mjs"
+        ]
+      },
+      "spec": {
+        "what": "",
+        "acceptance": [
+          "Tom titel afvises"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": false,
+      "outcome": "Invalid",
+      "pass": true
+    },
+    {
+      "label": "Forældet",
+      "expected": "Stale",
+      "simulation": true,
+      "task": "Afvis tomme opgavetitler",
+      "owner": true,
+      "approval": 0,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "tests": true,
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval"
+      ],
+      "state": "Ready for approval",
+      "context": {
+        "task": "Afvis tomme opgavetitler",
+        "paths": [
+          "queue.test.mjs"
+        ]
+      },
+      "spec": {
+        "what": "Afvis tomme opgavetitler",
+        "acceptance": [
+          "Tom titel afvises"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": false,
+      "outcome": "Stale",
+      "pass": true
+    },
+    {
+      "label": "QA afvist",
+      "expected": "Rejected",
+      "simulation": true,
+      "task": "Afvis tomme opgavetitler",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "tests": true,
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": false,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Your QA"
+      ],
+      "state": "Your QA",
+      "context": {
+        "task": "Afvis tomme opgavetitler",
+        "paths": [
+          "queue.test.mjs"
+        ]
+      },
+      "spec": {
+        "what": "Afvis tomme opgavetitler",
+        "acceptance": [
+          "Tom titel afvises"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 1,
+      "prompt": "Afvis tomme opgavetitler | Tom titel afvises",
+      "inScope": true,
+      "flagged": false,
+      "verified": true,
+      "verifiedHead": "demo-sha",
+      "publishable": true,
+      "outcome": "Rejected",
+      "pass": true
+    }
+  ]
+}

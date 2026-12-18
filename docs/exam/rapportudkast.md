@@ -1,6 +1,6 @@
 # Living Factory — eksamensrapport
 
-**Arkiveret udkast fra 11. december 2026. Version 4 er den gældende eksamensrapport.** Casestatus og resultater nedenfor er historiske. Se den aktuelle [afleveringsevidens](../cloud-exam.md#evidence-matrix).
+**Arkiveret udkast fra 11. december 2026. Den endelige eksamensrapport v5 placeres som `docs/exam/rapport.pdf`, når den foreligger.** Casestatus og resultater nedenfor er historiske. Se den aktuelle [afleveringsevidens](../cloud-exam.md#evidence-matrix).
 
 ## 1. Arkitektur og valg af agent
 

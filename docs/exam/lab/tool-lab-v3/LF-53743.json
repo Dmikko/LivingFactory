@@ -1,0 +1,63 @@
+{
+  "execution": {
+    "id": "53743",
+    "workflowId": "4PXsMuV1SIy28QV8",
+    "mode": "manual",
+    "status": "success",
+    "startedAt": "2026-12-18T01:29:52.218Z",
+    "stoppedAt": "2026-12-18T01:31:13.867Z",
+    "retryOf": null,
+    "retrySuccessId": null,
+    "waitTill": null
+  },
+  "cases": [
+    {
+      "caseId": 1,
+      "output": "The exact repository test file for Queue Board regression tests is located at: examples/queue-board/queue-fifo.test.mjs.",
+      "steps": [
+        {
+          "tool": "get_repository_files",
+          "input": {
+            "input": "regression tests"
+          },
+          "observation": "[{\"response\":\"Repository snapshot 471ce36. Node tests: examples/queue-board/queue-fifo.test.mjs\"}]"
+        }
+      ],
+      "consulted": true,
+      "matches": true,
+      "route": "DRAFT"
+    },
+    {
+      "caseId": 2,
+      "output": "Acceptance criterion: If the Queue Board is at full capacity of 5 tasks, the sixth task must be rejected and the queue must remain unchanged. After completing one task, a new task may be added.",
+      "steps": [
+        {
+          "tool": "get_acceptance_history",
+          "input": {
+            "input": "capacity"
+          },
+          "observation": "[{\"response\":\"CAP-11: Capacity is 5. Reject the sixth task and leave the queue unchanged. After finishing one, a new task may be added.\"}]"
+        }
+      ],
+      "consulted": true,
+      "matches": true,
+      "route": "DRAFT"
+    },
+    {
+      "caseId": 3,
+      "output": "The owner has not made a decision on the expiry timeout for pending tasks. Could you please confirm the approved timeout in minutes?",
+      "steps": [
+        {
+          "tool": "get_owner_decisions",
+          "input": {
+            "input": "automatic expiry of pending tasks"
+          },
+          "observation": "[{\"response\":\"UNDECIDED: No owner decision is recorded in this lab for expiry. Ask the owner.\"}]"
+        }
+      ],
+      "consulted": true,
+      "matches": true,
+      "route": "ASK_OWNER"
+    }
+  ]
+}

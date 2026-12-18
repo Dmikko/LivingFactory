@@ -1,0 +1,2 @@
+{"name":"plain","cases":[{"title":"","expectedReject":true,"actualReject":true},{"title":"   ","expectedReject":true,"actualReject":false},{"title":"Task","expectedReject":false,"actualReject":false}]}
+{"name":"trim","cases":[{"title":"","expectedReject":true,"actualReject":true},{"title":"   ","expectedReject":true,"actualReject":true},{"title":"Task","expectedReject":false,"actualReject":false}]}

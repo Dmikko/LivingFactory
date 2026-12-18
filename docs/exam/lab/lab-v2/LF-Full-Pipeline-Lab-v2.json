@@ -1,0 +1,5563 @@
+{
+  "name": "Living Factory · Full Pipeline Lab v2 · Qwen",
+  "nodes": [
+    {
+      "id": "74d0497e-6b6f-435c-ac92-80a4c3708663",
+      "name": "Full Pipeline Lab v2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        -310
+      ],
+      "parameters": {
+        "content": "## FULL PIPELINE LAB v2 · Qwen via Ollama · 12 scenarier\nManuel start. 02 bruger én fælles opgave til refinement. 07 sender hver kodevariant i et batch til review. Se svar, kontroller og uenigheder i 07 · Test tre titler og sammenlign. Kun testresultat og matchende simuleret SHA åbner denne port.\nEjer, kodning, repository, CI, Oracle, merge og drift er simuleret. No Operation viser integrationspunkter. Ingen publicering. Tom opgave afvises lokalt. Kun Qwen kaldes eksternt via Ollama.",
+        "width": 4500,
+        "height": 270,
+        "color": 5
+      }
+    },
+    {
+      "id": "9bb2a419-367e-496e-9b6c-2a575e3ede10",
+      "name": "00 · Start simulation",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "95fab7b0-1ee4-4569-b18b-95cbfafdc95a",
+      "name": "00 · Testdata",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const scenarios = [[\"Normal\",{},\"Done\"],[\"Spørgsmål\",{\"question\":true},\"Done\"],[\"Testfejl\",{\"variant\":\"plain\"},\"Stuck\"],[\"Scope\",{\"diff\":[\".github/workflows/test.yml\"]},\"Stuck\"],[\"Forældet\",{\"approval\":0},\"Stale\"],[\"Budget\",{\"usage\":1900000},\"Stuck\"],[\"Forkert SHA\",{\"receipt\":\"other\"},\"Stuck\"],[\"Dublet\",{\"duplicate\":true},\"Duplicate\"],[\"Forkert ejer\",{\"owner\":false},\"Denied\"],[\"Tom opgave\",{\"task\":\"\"},\"Invalid\"],[\"QA afvist\",{\"qa\":false},\"Rejected\"],[\"Testændring\",{\"existing\":true},\"Done\"]];\nreturn scenarios.map(([label,overrides,expected])=>({json:{label,expected,simulation:true,task:'Reject empty and whitespace-only task titles. Accept titles containing non-whitespace.',owner:true,approval:1,revision:1,paths:['queue.test.mjs'],diff:['queue.test.mjs'],usage:883315,budget:1800000,variant:'trim',head:'demo-sha',receipt:'demo-sha',qa:true,history:[],...overrides}}));"
+      }
+    },
+    {
+      "id": "901c3580-2281-4927-84f5-75393f6dd518",
+      "name": "01 · Modtag opgave",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        600,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "fdd215f2-222c-4740-9c9a-43d391dcf2b9",
+      "name": "01 · Autentificér ejer og repository",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "36bc9b15-a59d-4c97-9ddb-f2243cb0d1ef",
+      "name": "01 · Input og adgang gyldig?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "OK",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.owner)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Afvist",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.owner)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "9a31a3bb-241e-4c0b-a7f8-79b7457b6ade",
+      "name": "01 · Idempotency + scope",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "d5f8738b-0c8d-48b2-af57-46bd2664a3b9",
+      "name": "01 · Nyt event?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1800,
+        0
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Nyt",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!!$json.duplicate)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Dublet",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!!$json.duplicate)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "a67d3fd1-ea51-4649-ae4d-7d5986065efe",
+      "name": "01 · Opret/find Issue",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2100,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "710ee3ae-1b40-4130-8513-a9d853d9b82d",
+      "name": "01 · Registrér Ideas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.state=\"Ideas\";d.history.push(d.state);return {json:d};});"
+      }
+    },
+    {
+      "id": "076c23a7-16cf-4c55-baf3-936189c44993",
+      "name": "01 · Sæt Refining",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.state=\"Refining\";d.history.push(d.state);return {json:d};});"
+      }
+    },
+    {
+      "id": "f3160d4e-2dca-4b85-a741-7c6a7fc853d0",
+      "name": "Afvist · Ugyldig adgang/input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        460
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.outcome=\"Denied\"; d.pass=d.outcome===d.expected && (!d.question || (d.history.includes(\"Waiting for you\")&&d.attempt===2)) && (!d.existing || d.flagged);if(!d.pass)throw Error(d.label);return {json:d};});"
+      }
+    },
+    {
+      "id": "5e891a90-3925-4895-ac64-3fad44a3ae8b",
+      "name": "Dublet · Returnér eksisterende status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        460
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.outcome=\"Duplicate\"; d.pass=d.outcome===d.expected && (!d.question || (d.history.includes(\"Waiting for you\")&&d.attempt===2)) && (!d.existing || d.flagged);if(!d.pass)throw Error(d.label);return {json:d};});"
+      }
+    },
+    {
+      "id": "96ae1ab3-6df6-4195-a5d6-96e9b4e4b64b",
+      "name": "LF-01 · Refinement",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        840
+      ],
+      "parameters": {
+        "content": "## 02 · LF-01 / Kravspecifikation\nAI forstår opgaven og repoet. Core ejer schema, fingerprint, revisionshistorik og status. Fejl: schema afkortet, manglende krav, providerfejl. Ingen godkendelse af en gammel revision.",
+        "width": 4500,
+        "height": 270,
+        "color": 4
+      }
+    },
+    {
+      "id": "290ec838-28ca-4b07-9f36-f9300c4f4905",
+      "name": "02 · Hent repo og base",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1150
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "01d6162e-ebbc-40ac-b6e7-9c23ff76f7b1",
+      "name": "02 · Fælles opgave",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        1150
+      ],
+      "parameters": {
+        "jsCode": "const batch=$input.all().map(x=>x.json);const task=batch.find(x=>x.task.trim())?.task;if(!task||batch.some(x=>x.task && x.task!==task)) throw Error('Expected one shared task');return [{json:{task,batch}}];"
+      }
+    },
+    {
+      "id": "ef8c47ab-f7db-4e4a-9e45-a55f4b3e1dda",
+      "name": "02 · Qwen refinement",
+      "type": "@n8n/n8n-nodes-langchain.ollama",
+      "typeVersion": 1,
+      "position": [
+        600,
+        1150
+      ],
+      "parameters": {
+        "resource": "text",
+        "operation": "message",
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "qwen3:4b-instruct"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "user",
+              "content": "={{ $json.task }}"
+            }
+          ]
+        },
+        "simplify": true,
+        "options": {
+          "think": false,
+          "temperature": 0,
+          "num_predict": 200,
+          "system": "Return only JSON. Fill the strings in this template with a short summary and three concrete assertions for the supplied task. Keep the keys exactly as written. {\"what\":\"summary of task\",\"acceptance\":[\"expected result for empty string\",\"expected result for spaces\",\"expected result for normal title\"]}"
+        }
+      }
+    },
+    {
+      "id": "86db8c9f-00a3-446d-9ad5-908194c1f74d",
+      "name": "02 · Validér svar og bind filscope",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        1150
+      ],
+      "parameters": {
+        "jsCode": "const raw=$input.first().json.content||'';const start=raw.indexOf('{'),end=raw.lastIndexOf('}');let spec={};try{spec=JSON.parse(raw.slice(start,end+1))}catch{}const batch=$('02 · Fælles opgave').first().json.batch;\nconst valid=typeof spec?.what==='string' && spec.what.trim().length>0 && Array.isArray(spec.acceptance) && spec.acceptance.length===3 && spec.acceptance.every(x=>typeof x==='string'&&x.trim().length);\nif(!valid)throw Error('Invalid Qwen specification: '+raw.slice(0,250));\nreturn batch.map(d=>({json:{...d,spec:{what:spec.what,acceptance:spec.acceptance,paths:d.paths,testFile:d.paths[0]},valid:!!d.task.trim()}}));"
+      }
+    },
+    {
+      "id": "191fb4b4-1d16-42cd-a142-6359333aa54e",
+      "name": "02 · Specifikationens resultat",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1200,
+        1150
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Komplet",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.valid?0:2)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Spørgsmål",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.valid?0:2)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Ugyldig/fejl",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.valid?0:2)) }}",
+                    "rightValue": "2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "3d571853-7dc7-4ba0-a49c-829493f37768",
+      "name": "02 · Gem spec-revision",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        1150
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a3f1a018-f15d-4791-9d1f-7c8e538a81b7",
+      "name": "02 · Publicér spec på Issue",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1800,
+        1150
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "32ccb9e6-8363-45cf-923d-05180ce32f77",
+      "name": "02 · Ready for approval",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        1150
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.state=\"Ready for approval\";d.history.push(d.state);return {json:d};});"
+      }
+    },
+    {
+      "id": "a96d57fe-275a-4a10-859a-76c86944c2d0",
+      "name": "02 · Gem og publicér spørgsmål",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        600,
+        1600
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "f19f21b5-12fd-416d-bbef-ba2a01c5ace6",
+      "name": "02 · Afvent ejerbesvarelse",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        1600
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "8e90b7b2-cbcb-4766-b5d3-a8502d32ce61",
+      "name": "02 · Indarbejd fuld besvarelse",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        1600
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "f7c83b43-7ec1-46df-b041-c689115b9252",
+      "name": "02 · Bevar afvist modeloutput",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        1600
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "5a88b78a-402a-4ada-8482-5924ad769c59",
+      "name": "02 · Refinement-retry tilladt?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1800,
+        1600
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(1)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(1)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "a93279f0-52f3-422a-b465-040180cd379b",
+      "name": "Stuck · Refinement blokeret",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        1600
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.outcome=\"Invalid\"; d.pass=d.outcome===d.expected && (!d.question || (d.history.includes(\"Waiting for you\")&&d.attempt===2)) && (!d.existing || d.flagged);if(!d.pass)throw Error(d.label);return {json:d};});"
+      }
+    },
+    {
+      "id": "68e4c640-79b4-423a-9315-10a9eacf1199",
+      "name": "Ejer · Approval",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        1990
+      ],
+      "parameters": {
+        "content": "## 03 · Human-in-the-loop\nGodkendelsen skal tilhøre den aktuelle spec-revision og issuefingerprint. /refine gør tidligere godkendelse ugyldig. Afvisning, ændringer eller annullering kan stoppe flowet.",
+        "width": 4500,
+        "height": 270,
+        "color": 6
+      }
+    },
+    {
+      "id": "71e59ecf-48a9-48af-872b-f5f86c8ee98f",
+      "name": "03 · Afvent ejerreview",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        0,
+        2300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "3cdc71aa-0c76-467b-9fc0-b4103ef28d1f",
+      "name": "03 · Ejerens beslutning",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        300,
+        2300
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Approved",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Refine",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Afvis/cancel",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "c9540520-1e5b-4618-8cfe-a24084bb4ec4",
+      "name": "03 · Verificér godkendelse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        2300
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.authorized=d.owner && d.revision===d.approval;return {json:d};});"
+      }
+    },
+    {
+      "id": "a150af9e-28a4-437f-b7a2-4f856a8b0d54",
+      "name": "03 · Godkendelse gyldig?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        900,
+        2300
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.authorized)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.authorized)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "9f0087ef-66a1-423f-86db-16ca89ea349e",
+      "name": "03 · Gem godkendelsesbinding",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        2300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "7dd2ca4e-f397-4a70-8e97-f0388fb75c84",
+      "name": "03 · Approved",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        2300
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.state=\"Approved\";d.history.push(d.state);return {json:d};});"
+      }
+    },
+    {
+      "id": "91a24b98-0ca1-4e6d-8792-c7c624e9f40d",
+      "name": "03 · Gem /refine feedback",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        600,
+        2750
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "77f267d8-33b8-4c58-94c1-a4bced92993e",
+      "name": "03 · Ny spec-revision",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        2750
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "faec0521-ba2b-4137-9dcc-582a82881b5b",
+      "name": "03 · Afvist / annulleret",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        2750
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "903219b2-adf6-448e-b563-69fa4dfea3c2",
+      "name": "03 · Stale · kræver ny approval",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        2750
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.outcome=\"Stale\"; d.pass=d.outcome===d.expected && (!d.question || (d.history.includes(\"Waiting for you\")&&d.attempt===2)) && (!d.existing || d.flagged);if(!d.pass)throw Error(d.label);return {json:d};});"
+      }
+    },
+    {
+      "id": "eb5b6964-cf10-4476-a4e8-b88605f5d0f0",
+      "name": "LF-02 · Dispatch",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        3140
+      ],
+      "parameters": {
+        "content": "## 04 · Core / LF-02\nAdskil manuel Basic A og lokal Basic B. Brug godkendt job, immutable base, scope, budget og forsøgstæller. En dispatch-fejl før reservation må ikke bruge et coding-forsøg. Hosted runner er et separat fremtidigt spor og her kun annotation.",
+        "width": 4500,
+        "height": 270,
+        "color": 4
+      }
+    },
+    {
+      "id": "cd29b980-1342-423b-b62c-32827748e265",
+      "name": "04 · Vælg execution-mode",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        0,
+        3450
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Basic B lokal",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Basic A manuel",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Ikke tilladt",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "8783b2ab-74c2-4152-9ee4-985194f0a3c7",
+      "name": "04 · Preflight Core + Git",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        300,
+        3450
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "7ab1cb99-0f9b-476f-98c4-3876530bc33e",
+      "name": "04 · Preflight bestået?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        600,
+        3450
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.authorized)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.authorized)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "9ba1660e-54cd-401f-b224-8cfb1f9e51bd",
+      "name": "04 · Beregn resterende budget",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        3450
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.remaining=d.budget-d.usage;return {json:d};});"
+      }
+    },
+    {
+      "id": "183b018c-c339-4d41-bed7-c5b4abf72264",
+      "name": "04 · Forsøg tilbage?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1200,
+        3450
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.attempt>=2)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.attempt>=2)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "9661ba66-e081-4499-9c22-8179c0fd0041",
+      "name": "04 · Tæl forsøg",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        3450
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.attempt=(d.attempt||0)+1; if(d.attempt>2) throw Error('Retry limit');return {json:d};});"
+      }
+    },
+    {
+      "id": "5c5b3574-dd1e-49c3-9ad7-73e6c71be486",
+      "name": "04 · Kølæg godkendt job",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        3450
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.state=\"Building\";d.history.push(d.state);return {json:d};});"
+      }
+    },
+    {
+      "id": "ddbc75f3-4387-4832-b9c6-4ea3f33c1d0c",
+      "name": "04 · Runner poller Core",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2100,
+        3450
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "b32baf6e-b580-4214-9aea-fd042f363565",
+      "name": "04 · Autentificeret claim",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        3450
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "7b260f44-e4d4-40dc-b4dc-6f096ade7963",
+      "name": "04 · Reservation modtaget?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2700,
+        3450
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Claimed",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Ingen runner",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Ugyldig claim",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "b788ca46-2f35-4c3c-a8a0-91d7e2ddf3e2",
+      "name": "04 · Basic A · Manuel implementering",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        300,
+        3900
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a4442838-65b0-48d9-a5d6-4ca6fdc598cb",
+      "name": "Stuck · Execution ikke tilladt",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        600,
+        3900
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "bb3d44a5-89d1-434e-8d22-0b8d260c0569",
+      "name": "Stuck · Preflight-fejl",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        3900
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "25e1f850-6b4c-45e0-bc84-8be679fd3692",
+      "name": "Stuck · Forsøgsgrænse nået",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        3900
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "ff623640-dd05-40db-b292-1de2826a25b0",
+      "name": "04 · Vent på ledig runner",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        3900
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "698d9550-823c-4356-af66-0ca503ad02de",
+      "name": "04 · Afvis claim",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1800,
+        3900
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e9b263f5-1269-49d8-b9de-ce27b4760146",
+      "name": "Runner · Execution",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        4290
+      ],
+      "parameters": {
+        "content": "## 05 · Lokal Codex-runner\nHjemme-PC/laptop reserverer job, opretter isoleret worktree fra eksakt base og private dependencies/cache. Agenten implementerer. Heartbeat/cancellation/lease og budget er løbende kontrol, placeret her som synlige beslutninger. Deterministiske slutchecks ligger uden for agentens turn.",
+        "width": 4500,
+        "height": 270,
+        "color": 4
+      }
+    },
+    {
+      "id": "126f5a37-707f-4e13-a34a-f2d5f8c49bd2",
+      "name": "05 · Isoleret Git-worktree",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        0,
+        4600
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "f702ad1f-2f3d-4aa8-8545-af3beccbe895",
+      "name": "05 · Klargør dependencies og cache",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        300,
+        4600
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a148d885-493c-4638-aab9-6f449aca0820",
+      "name": "05 · Runner klar?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        600,
+        4600
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "4b2a9e6f-880a-48ad-ab63-49ed91d0cbca",
+      "name": "05 · Byg coding-instruktion",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        4600
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.prompt=[d.task,d.spec.what,d.answer,...d.spec.acceptance].filter(Boolean).join(' | ');return {json:d};});"
+      }
+    },
+    {
+      "id": "700ae19f-50ea-45d1-ac89-d6db3aa44136",
+      "name": "05 · Vælg simuleret kodeforslag",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        4600
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.patch=d.variant==='plain'?'if (!title) throw Error();':'if (!title.trim()) throw Error();';return {json:d};});"
+      }
+    },
+    {
+      "id": "6c52fa83-4858-446f-b4cf-4d7d27f99f22",
+      "name": "05 · Heartbeat + budgetmåling",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        4600
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "ed3b48a5-e235-497c-b2de-ecc61e061877",
+      "name": "05 · Turn-resultat",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1800,
+        4600
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Fuldført",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.remaining<0?2:($json.question&&!$json.answer?1:0))) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Spørgsmål",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.remaining<0?2:($json.question&&!$json.answer?1:0))) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Afbrudt/fejl",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.remaining<0?2:($json.question&&!$json.answer?1:0))) }}",
+                    "rightValue": "2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "6dc92f68-e91b-4c5f-ab21-0cc38aff8c9e",
+      "name": "05 · Kontrollér diff og scope",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        4600
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.inScope=d.diff.length>0 && d.diff.every(p=>d.spec.paths.includes(p)); d.flagged=!!d.existing;return {json:d};});"
+      }
+    },
+    {
+      "id": "4a7179d1-3545-42f1-bb0e-8ba9690d8a93",
+      "name": "05 · Diff tilladt?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2400,
+        4600
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.inScope)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.inScope)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "98196abd-d308-42f1-a6a2-04adce73ae83",
+      "name": "05 · Deterministiske slutchecks",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2700,
+        4600
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "37359e43-a9a7-4e9c-9b2c-fd3d8c39f20b",
+      "name": "05 · Runtime preflight-fejl",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        300,
+        5050
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "57082840-f43d-4174-b87d-b8578c6de12a",
+      "name": "05 · Agent afventer afklaring",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        5050
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.state=\"Waiting for you\";d.history.push(d.state);return {json:d};});"
+      }
+    },
+    {
+      "id": "1c81d5de-a4fe-430a-add5-7655ae508439",
+      "name": "05 · Stop turn og ryd lease",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        5050
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "b0bc4315-6a60-4432-aa9f-b3487f316eb2",
+      "name": "05 · Afvis diff",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        5050
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "6a84c57a-4ff2-4e53-a45c-f0615324db36",
+      "name": "05 · Gem afbrudt/fejlet run",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        5050
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "ba7eb570-1709-41b7-8cb2-02fb3b8e4b6a",
+      "name": "05 · Simulér ejersvar og ny godkendelse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        5050
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.answer='Afvis også whitespace'; d.revision++; d.approval=d.revision;return {json:d};});"
+      }
+    },
+    {
+      "id": "912416c7-3249-4aa2-8405-575201e2482f",
+      "name": "Runner → Core · Result submission",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        5440
+      ],
+      "parameters": {
+        "content": "## 06 · Aflevering\nTransport og resultataflevering er idempotent. Verificér binding, leje, deadline, budget og revision. Skeln app-fejl fra infra-fejl. Bevar data til diagnose.",
+        "width": 4500,
+        "height": 270,
+        "color": 4
+      }
+    },
+    {
+      "id": "6069485d-b1cb-4cfb-941c-49c0bc1f652a",
+      "name": "06 · Lokale checks bestået?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        0,
+        5750
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "1101a7b5-c6c4-40d5-a542-99ae537aacd6",
+      "name": "06 · Pak diff, målinger og checks",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        300,
+        5750
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "ad2fc8f3-4a7f-4fb1-8f5e-b483f8e9124a",
+      "name": "06 · Aflever resultat til Core",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        600,
+        5750
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "5bc56627-ec1e-4a63-bbe5-4dbb12a83cda",
+      "name": "06 · Resultat accepteret?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        900,
+        5750
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Transportfejl",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Afvist",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "ee325124-2c35-49bf-8324-a77714a60d77",
+      "name": "06 · Core genskaber Git-commit",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        5750
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "59e01af1-e85b-4c27-a2db-87f1c3775def",
+      "name": "06 · Verificér revisionens integritet",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        5750
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "b6a28125-4c60-4d8d-be93-5243515a3aa9",
+      "name": "06 · Kandidat valid?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1800,
+        5750
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.head)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.head)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "cf7697e7-a7ec-4ad2-ae25-c6472a274594",
+      "name": "06 · Gem immutable kandidat",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2100,
+        5750
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "c66db8cf-819f-4792-8dfc-535ffd21d5f4",
+      "name": "06 · Lokal testfejl",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        600,
+        6200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "b44105f5-d83f-4e24-8c80-4a868a09e696",
+      "name": "06 · Begrænset transportretry",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        6200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "ca360630-0d32-45ba-9205-b8969dfd40da",
+      "name": "06 · Resultat afvist",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        6200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "b117f6cb-4117-43e2-a38d-206068d35bf9",
+      "name": "06 · Integritetsfejl",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        6200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "9a13194d-b462-419a-afac-c3286a7b5386",
+      "name": "Oracle · Independent verification",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        6590
+      ],
+      "parameters": {
+        "content": "## 07 · Betroet rootless Docker-verifier\nCore anmoder via privat socket om kontrol af eksakt kandidat. ARM64, ingen netværk, ikke-root, read-only rod, CPU/RAM/procesgrænser. Alle checks skal bestå, inklusive rent checkout. Diagnostik før oprydning. Teknisk retry af samme SHA kræver separat kontrolleret politik.",
+        "width": 4500,
+        "height": 270,
+        "color": 4
+      }
+    },
+    {
+      "id": "81c38a0a-2804-4ed1-8c1a-b45fbb685940",
+      "name": "07 · Anmod Oracle-verifier",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        0,
+        6900
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "2bd23ea1-090a-46c1-a372-0485ffe31dad",
+      "name": "07 · Verifier kontrollér binding og image",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        300,
+        6900
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "2e351c08-d7a2-4297-abe8-30de3ede4811",
+      "name": "07 · Gruppér kodeeksempler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        6900
+      ],
+      "parameters": {
+        "jsCode": "const items=$input.all().map(x=>x.json);return [...new Set(items.map(x=>x.patch))].map(patch=>({json:{patch,batch:items.filter(x=>x.patch===patch)}}));"
+      }
+    },
+    {
+      "id": "79950d0b-167f-48d9-a061-06f1385950c3",
+      "name": "07 · Qwen review",
+      "type": "@n8n/n8n-nodes-langchain.ollama",
+      "typeVersion": 1,
+      "position": [
+        900,
+        6900
+      ],
+      "parameters": {
+        "resource": "text",
+        "operation": "message",
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "qwen3:4b-instruct"
+        },
+        "messages": {
+          "values": [
+            {
+              "role": "user",
+              "content": "={{ 'Review this JavaScript guard. title is always a string. Reject empty strings AND whitespace-only strings, accept nonblank titles. Guard: ' + $json.patch }}"
+            }
+          ]
+        },
+        "simplify": true,
+        "options": {
+          "think": false,
+          "temperature": 0,
+          "num_predict": 100,
+          "system": "Reply with PASS or REVISE as the first word, followed by one sentence explaining the verdict. PASS only if all requirements hold."
+        }
+      }
+    },
+    {
+      "id": "56e12609-b9f5-45d7-862c-1fe0c539092b",
+      "name": "07 · Test tre titler og sammenlign",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        6900
+      ],
+      "parameters": {
+        "jsCode": "const groups=$('07 · Gruppér kodeeksempler').all(0,$runIndex);\nreturn $input.all().flatMap(({json},i)=>{const reply=json.content||'';const verdict=reply.trim().match(/^(PASS|REVISE)\\b/)?.[1]||'UNKNOWN';\nreturn groups[i].json.batch.map(d=>{const checks=[['',true],['   ',true],['Task',false]].map(([title,expected])=>({title,expected,actual:d.variant==='plain'?!title:!title.trim()}));const tests=checks.every(c=>c.expected===c.actual);return {json:{...d,reply,verdict,checks,tests,disagreement:verdict!==(tests?'PASS':'REVISE')}};});});"
+      }
+    },
+    {
+      "id": "dd803459-a406-4646-a559-8e3e9546ab98",
+      "name": "07 · Vitest / regression",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        6900
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "c9fd0b14-8f2b-450f-9817-9480d5d0b574",
+      "name": "07 · Build",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1800,
+        6900
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "61a1f3bc-42fe-4c03-8218-00a6e50e194a",
+      "name": "07 · Playwright E2E",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2100,
+        6900
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "aaa10f95-cc9c-486d-a9b3-0a12b04592b5",
+      "name": "07 · Kontrollér testresultat og SHA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        6900
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.verified=d.tests===true && d.receipt===d.head;d.reason=!d.tests?'title checks failed':d.receipt!==d.head?'receipt mismatch':'verified';return {json:d};});"
+      }
+    },
+    {
+      "id": "3fe8a415-ffa9-48b3-8531-1ce8146fe252",
+      "name": "07 · Alt bestået?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2700,
+        6900
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Bestået",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.verified)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Kode/testfejl",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.verified)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Infra/timeout",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.verified)) }}",
+                    "rightValue": "2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "c5d51320-6187-4783-81b7-7dc89e0eacac",
+      "name": "07 · Opsaml konkret testfejl",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        7350
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "dcdb737f-01d8-447b-aba6-c239c8ce8013",
+      "name": "07 · Klassificér infrastrukturfejl",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        7350
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e7d87e06-1e1f-474c-a144-1b67efa579b4",
+      "name": "07 · Kan samme SHA verificeres igen?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1500,
+        7350
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(1)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(1)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "6b859086-1059-47e4-b174-da2b4e0deb17",
+      "name": "07 · Verifier retry · samme SHA",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1800,
+        7350
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "2587bac0-de65-413f-aeaa-375c1e2c44a9",
+      "name": "07 · Stop verification",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2100,
+        7350
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "15e3d40b-b36f-46a9-96a7-3ded1b979790",
+      "name": "LF-03 · Result and error lifecycle",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        7740
+      ],
+      "parameters": {
+        "content": "## 08 · LF-03 / Resultat\nAlle fejl skal samles som sikre, handlingsbare resultatdata. Ingen prompts, secrets eller rå provider-responses. Skeln afklaringer, afbrudte forsøg, kodefejl og tekniske fejl. En retry kræver frisk godkendelse og bevaret historik; videreførsel af fejlet kandidat er ønsket recovery-adfærd og ikke nødvendigvis implementeret.",
+        "width": 4500,
+        "height": 270,
+        "color": 6
+      }
+    },
+    {
+      "id": "81ee6713-1f84-41b8-ab14-0b38cd58b139",
+      "name": "08 · Gem uafhængig kvittering",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        8050
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.verifiedHead=d.receipt;return {json:d};});"
+      }
+    },
+    {
+      "id": "673d5a44-3ed8-40b3-86df-f78b68374c03",
+      "name": "08 · Core registrér verified revision",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        300,
+        8050
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a8cd3751-46ec-4c6e-893f-0628c54a2b2a",
+      "name": "08 · LF-03 poll resultater",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        600,
+        8050
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "bb38f4c3-3510-4538-b4b5-2a771308bab5",
+      "name": "08 · Publicér succesresultat",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        8050
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "fba5de27-17d1-46da-9047-97bc33e585e9",
+      "name": "08 · Kandidat klar til PR",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        8050
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "0f2f77a4-fea0-4dba-8e11-1bdaf1feaee9",
+      "name": "08 · Saml sikker fejldiagnose",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        300,
+        8500
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "b4ed9835-b456-4d6c-94cc-eb7f261250d6",
+      "name": "08 · Bevar ledger og artefakter",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        600,
+        8500
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "2dd9de25-4b58-48a9-bf2b-046a93dce7f1",
+      "name": "08 · LF-03 publicér fejl",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        8500
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "111f3c76-4881-45cb-b964-baa22bdd0e63",
+      "name": "08 · Stuck",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        8500
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.state=\"Stuck\";d.history.push(d.state);return {json:d};});"
+      }
+    },
+    {
+      "id": "c759f380-7a20-4dc5-a0c1-b64eafb59430",
+      "name": "08 · Ejer vælger recovery",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1500,
+        8500
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Revider",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(2)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Ny godkendelse",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(2)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Stop",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(2)) }}",
+                    "rightValue": "2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "3983c61c-868b-42dc-a2a8-3beb912c282b",
+      "name": "08 · Forbered afgrænset fejlfeedback",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1800,
+        8500
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "5dcc3b5e-448c-4597-96cb-203bb546d3a1",
+      "name": "08 · Stop ved Stuck",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        8500
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.outcome=\"Stuck\"; d.pass=d.outcome===d.expected && (!d.question || (d.history.includes(\"Waiting for you\")&&d.attempt===2)) && (!d.existing || d.flagged);if(!d.pass)throw Error(d.label);return {json:d};});"
+      }
+    },
+    {
+      "id": "dd84be82-97fc-4446-8998-c6c9273dcbea",
+      "name": "LF-04 · Publication and CI",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        8890
+      ],
+      "parameters": {
+        "content": "## 09 · LF-04 / GitHub PR\nKontrollér at aktuelle base/approval matcher. Publicér kun eksakt godkendt revision. Git branch/push og PR er idempotente; eksisterende PR genbruges. CI skal være grøn på den præcise HEAD. Ingen auto-merge.",
+        "width": 4500,
+        "height": 270,
+        "color": 4
+      }
+    },
+    {
+      "id": "facc6d10-9ada-47ab-b14a-5738f5db990a",
+      "name": "09 · LF-04 poll verificerede revisioner",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        0,
+        9200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "04465e25-0e4a-49b5-a11d-c36dfb237e6c",
+      "name": "09 · Kontrollér base, approval og SHA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        9200
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.publishable=d.authorized && d.verifiedHead===d.head && d.inScope && d.remaining>=0;return {json:d};});"
+      }
+    },
+    {
+      "id": "9465c903-da86-42ea-bdcf-794c1e00c7ba",
+      "name": "09 · Publicering tilladt?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        600,
+        9200
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.publishable)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(!$json.publishable)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "80595ace-55cd-43b6-8294-c8fd786215ac",
+      "name": "09 · Opret Git branch",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        9200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "92ea8727-4297-4042-9029-8a54d22b873e",
+      "name": "09 · Push verificeret revision",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        9200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "aec9817b-8b83-4a1e-b0da-c2b0ca61d332",
+      "name": "09 · Opret eller opdatér PR",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        9200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "34e0e9e0-7053-4540-ad1f-c2fc726b6ef4",
+      "name": "09 · PR publiceret korrekt?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1800,
+        9200
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "03144c34-f1b4-49c0-aca6-b6a6946640c4",
+      "name": "09 · Afvent GitHub Quality CI",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2100,
+        9200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a8644baf-afbe-4b04-8718-d85fd00ff9e6",
+      "name": "09 · Quality CI outcome",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2400,
+        9200
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Grøn",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Afvent",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Fejl",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "dd00ef95-a758-41df-a15a-f511666dabca",
+      "name": "09 · Status Your QA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        9200
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.state=\"Your QA\";d.history.push(d.state);return {json:d};});"
+      }
+    },
+    {
+      "id": "4b163e41-7a05-4bd0-841d-7f61598ad88a",
+      "name": "09 · Base/godkendelse ændret",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        600,
+        9650
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "efad3770-6f3d-4651-ba66-2b56bfb60ec1",
+      "name": "09 · Push/PR fejlede",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        9650
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "350faff4-e6a2-4c66-bc6a-be9a46bb7f8a",
+      "name": "09 · Reconcile publicering",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        9650
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e5295997-06fe-46fc-aa7e-eeafcb0c3603",
+      "name": "09 · CI stadig i gang",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        9650
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "399e1f63-48bd-4816-97cc-844b22962229",
+      "name": "09 · CI fejlede",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1800,
+        9650
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "d7230113-0914-4442-8f16-dd11de8057d4",
+      "name": "Ejer · QA and merge",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        10040
+      ],
+      "parameters": {
+        "content": "## 10 · Human QA\nMenneske gennemgår funktionalitet, acceptance, mobil/desktop og regressioner efter behov. Feedback bliver ny revision; samme PR kan opdateres, kun ny verifier og grøn CI på ny HEAD. Merge udføres af ejer.",
+        "width": 4500,
+        "height": 270,
+        "color": 6
+      }
+    },
+    {
+      "id": "fc892107-ebde-4499-a422-304c36a94806",
+      "name": "10 · Ejer åbner leverancen og tester",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        0,
+        10350
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "9d3dba97-c034-4f7b-9b49-aa6453a4c2c2",
+      "name": "10 · QA beslutning",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        300,
+        10350
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Bestået",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.qa?0:2)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Ændringer",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.qa?0:2)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Stop",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.qa?0:2)) }}",
+                    "rightValue": "2",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "b56aed3c-2b4e-457a-9b22-6134c19f7a0f",
+      "name": "10 · Registrér QA på eksakt HEAD",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        10350
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.qaHead=d.qa?d.head:null;return {json:d};});"
+      }
+    },
+    {
+      "id": "0f49ac87-17f7-4fba-af3d-f2a36d293bb7",
+      "name": "10 · Kontrollér merge readiness",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        10350
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "ceafc65e-9d65-43cf-939f-cc9f6de47fe6",
+      "name": "10 · Merge tilladt?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1200,
+        10350
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.qaHead!==$json.head)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.qaHead!==$json.head)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "3149bda8-5aa7-4872-b9a7-82e7d8b011e5",
+      "name": "10 · Ejer merger Pull Request",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        10350
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "6af79b28-15ee-4885-843c-092083b7b489",
+      "name": "10 · Observer merge-event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        10350
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.mergedHead=d.qaHead;return {json:d};});"
+      }
+    },
+    {
+      "id": "906a111f-df82-44ee-97cc-c3415f3817b2",
+      "name": "10 · Merge verificeret?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2100,
+        10350
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.mergedHead!==$json.head)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Afvent/fejl",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.mergedHead!==$json.head)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "9760419c-7a42-4cfa-8067-60c69a63d081",
+      "name": "10 · Registrér QA-feedback",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        600,
+        10800
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "fa9b2285-5a84-4570-8eed-faf6316189a4",
+      "name": "10 · Ny revision og ny approval",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        10800
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "ebbf7d41-8db5-47a7-a8bb-92a80876c9c6",
+      "name": "10 · QA afvist / annulleret",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        10800
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.outcome=\"Rejected\"; d.pass=d.outcome===d.expected && (!d.question || (d.history.includes(\"Waiting for you\")&&d.attempt===2)) && (!d.existing || d.flagged);if(!d.pass)throw Error(d.label);return {json:d};});"
+      }
+    },
+    {
+      "id": "f9fb121a-1e9b-43a4-83ce-d802feac8bbb",
+      "name": "10 · Merge blokeret",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        10800
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "57b62e00-1883-43aa-96dc-d5401995e207",
+      "name": "10 · Afvent/reconcile merge",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1800,
+        10800
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "29ec8ce4-609b-45ea-9f91-c7e04472c892",
+      "name": "LF-04 · Close and delivery",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        11190
+      ],
+      "parameters": {
+        "content": "## 11 · Afslutning\nAfstem merge, issue, Core og audit. Done efter verificeret merge; deployment er separat og kun hvis det var aftalt i specifikationen. Deployment-fejl må ikke skjules som en fungerende publiceret leverance.",
+        "width": 4500,
+        "height": 270,
+        "color": 5
+      }
+    },
+    {
+      "id": "9b33ec5f-2f26-4d73-8941-f7485a07a32e",
+      "name": "11 · LF-04 afstem merge og Issue",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        0,
+        11500
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "2b96082b-fca5-4f91-8b88-0eb8819ff831",
+      "name": "11 · Afstemning korrekt?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        300,
+        11500
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.mergedHead!==$json.verifiedHead)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number($json.mergedHead!==$json.verifiedHead)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "ef4ac10d-e00a-497b-a39a-83fa52045eaf",
+      "name": "11 · Registrér Done",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        11500
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{if(d.mergedHead!==d.verifiedHead)throw Error('Unverified');d.state=\"Done\";d.history.push(d.state);return {json:d};});"
+      }
+    },
+    {
+      "id": "d140303d-4133-43de-9c73-bafdb5cca31f",
+      "name": "11 · Deployment en del af scope?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        900,
+        11500
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(1)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(1)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "b2f56d69-e0b2-4af9-b33f-63f12cdab6a4",
+      "name": "11 · Godkend deployment og target",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        11500
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "693c3b60-ea4b-4732-a9ff-7ebced38f73e",
+      "name": "11 · Publicér leverance",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        11500
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "8b5511dc-39a6-4b0b-8c4a-41cccebd2930",
+      "name": "11 · Smoke check + health",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1800,
+        11500
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "aaaba093-1ab1-4715-b868-4088bdb4c416",
+      "name": "11 · Deployment bestået?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2100,
+        11500
+      ],
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "renameOutput": true,
+              "outputKey": "Ja",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "0",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "renameOutput": true,
+              "outputKey": "Nej",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ String(Number(0)) }}",
+                    "rightValue": "1",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "7fc08a2c-2753-4be7-8d53-43ec6bea0bb6",
+      "name": "11 · Lever link og evidens",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2400,
+        11500
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "a61f8b12-0b04-4770-b5fd-f4fca85748e4",
+      "name": "SLUT · Leveret",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2700,
+        11500
+      ],
+      "parameters": {
+        "jsCode": "return $input.all().map(({json:d})=>{d.outcome=\"Done\"; d.pass=d.outcome===d.expected && (!d.question || (d.history.includes(\"Waiting for you\")&&d.attempt===2)) && (!d.existing || d.flagged);if(!d.pass)throw Error(d.label);return {json:d};});"
+      }
+    },
+    {
+      "id": "10d05d47-f5d4-482e-9af7-cb9e58408e5e",
+      "name": "11 · Afstemningsfejl",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        600,
+        11950
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "636dbebf-3654-44d4-8336-d24e0e9373eb",
+      "name": "11 · Deployment fejl",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        900,
+        11950
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "12a678b6-4cc8-442a-8485-90ef4a866cb1",
+      "name": "11 · Rollback / kræv ny autorisation",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        11950
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "d0e85211-7528-4fe6-b48c-3eddd3032176",
+      "name": "A · Menneskelig implementering",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        0,
+        12650
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "3c5c7b4b-3825-48bf-a95d-dd956bd6954a",
+      "name": "A · Manuel PR og CI",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        300,
+        12650
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "093b9d14-d660-4913-bde5-d09906a03f50",
+      "name": "A · Your QA",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        600,
+        12650
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "189eecb2-660e-43ed-a88d-0114f212779a",
+      "name": "Basic A · Manual path",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -180,
+        12340
+      ],
+      "parameters": {
+        "content": "## 12 · Basic A alternativ\nSamme spec og approval. Menneskelig implementering og PR, QA og merge. Denne vej omgår aldrig Basic B-forsøgsgrænse eller kræver falsk automatiseret verifier-kvittering.",
+        "width": 4500,
+        "height": 270,
+        "color": 6
+      }
+    }
+  ],
+  "connections": {
+    "00 · Start simulation": {
+      "main": [
+        [
+          {
+            "node": "00 · Testdata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "00 · Testdata": {
+      "main": [
+        [
+          {
+            "node": "01 · Modtag opgave",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "01 · Modtag opgave": {
+      "main": [
+        [
+          {
+            "node": "01 · Autentificér ejer og repository",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "01 · Autentificér ejer og repository": {
+      "main": [
+        [
+          {
+            "node": "01 · Input og adgang gyldig?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "01 · Input og adgang gyldig?": {
+      "main": [
+        [
+          {
+            "node": "01 · Idempotency + scope",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Afvist · Ugyldig adgang/input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "01 · Idempotency + scope": {
+      "main": [
+        [
+          {
+            "node": "01 · Nyt event?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "01 · Nyt event?": {
+      "main": [
+        [
+          {
+            "node": "01 · Opret/find Issue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Dublet · Returnér eksisterende status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "01 · Opret/find Issue": {
+      "main": [
+        [
+          {
+            "node": "01 · Registrér Ideas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "01 · Registrér Ideas": {
+      "main": [
+        [
+          {
+            "node": "01 · Sæt Refining",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "01 · Sæt Refining": {
+      "main": [
+        [
+          {
+            "node": "02 · Hent repo og base",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Hent repo og base": {
+      "main": [
+        [
+          {
+            "node": "02 · Fælles opgave",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Fælles opgave": {
+      "main": [
+        [
+          {
+            "node": "02 · Qwen refinement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Qwen refinement": {
+      "main": [
+        [
+          {
+            "node": "02 · Validér svar og bind filscope",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Validér svar og bind filscope": {
+      "main": [
+        [
+          {
+            "node": "02 · Specifikationens resultat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Specifikationens resultat": {
+      "main": [
+        [
+          {
+            "node": "02 · Gem spec-revision",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "02 · Gem og publicér spørgsmål",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "02 · Bevar afvist modeloutput",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Gem spec-revision": {
+      "main": [
+        [
+          {
+            "node": "02 · Publicér spec på Issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Publicér spec på Issue": {
+      "main": [
+        [
+          {
+            "node": "02 · Ready for approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Ready for approval": {
+      "main": [
+        [
+          {
+            "node": "03 · Afvent ejerreview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Gem og publicér spørgsmål": {
+      "main": [
+        [
+          {
+            "node": "02 · Afvent ejerbesvarelse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Afvent ejerbesvarelse": {
+      "main": [
+        [
+          {
+            "node": "02 · Indarbejd fuld besvarelse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Indarbejd fuld besvarelse": {
+      "main": [
+        [
+          {
+            "node": "02 · Fælles opgave",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Bevar afvist modeloutput": {
+      "main": [
+        [
+          {
+            "node": "02 · Refinement-retry tilladt?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 · Refinement-retry tilladt?": {
+      "main": [
+        [
+          {
+            "node": "02 · Fælles opgave",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stuck · Refinement blokeret",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 · Afvent ejerreview": {
+      "main": [
+        [
+          {
+            "node": "03 · Ejerens beslutning",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 · Ejerens beslutning": {
+      "main": [
+        [
+          {
+            "node": "03 · Verificér godkendelse",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "03 · Gem /refine feedback",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "03 · Afvist / annulleret",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 · Verificér godkendelse": {
+      "main": [
+        [
+          {
+            "node": "03 · Godkendelse gyldig?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 · Godkendelse gyldig?": {
+      "main": [
+        [
+          {
+            "node": "03 · Gem godkendelsesbinding",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "03 · Stale · kræver ny approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 · Gem godkendelsesbinding": {
+      "main": [
+        [
+          {
+            "node": "03 · Approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 · Approved": {
+      "main": [
+        [
+          {
+            "node": "04 · Vælg execution-mode",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 · Gem /refine feedback": {
+      "main": [
+        [
+          {
+            "node": "03 · Ny spec-revision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 · Ny spec-revision": {
+      "main": [
+        [
+          {
+            "node": "02 · Fælles opgave",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 · Vælg execution-mode": {
+      "main": [
+        [
+          {
+            "node": "04 · Preflight Core + Git",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "04 · Basic A · Manuel implementering",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stuck · Execution ikke tilladt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 · Preflight Core + Git": {
+      "main": [
+        [
+          {
+            "node": "04 · Preflight bestået?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 · Preflight bestået?": {
+      "main": [
+        [
+          {
+            "node": "04 · Beregn resterende budget",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stuck · Preflight-fejl",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 · Beregn resterende budget": {
+      "main": [
+        [
+          {
+            "node": "04 · Forsøg tilbage?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 · Forsøg tilbage?": {
+      "main": [
+        [
+          {
+            "node": "04 · Tæl forsøg",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stuck · Forsøgsgrænse nået",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 · Tæl forsøg": {
+      "main": [
+        [
+          {
+            "node": "04 · Kølæg godkendt job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 · Kølæg godkendt job": {
+      "main": [
+        [
+          {
+            "node": "04 · Runner poller Core",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 · Runner poller Core": {
+      "main": [
+        [
+          {
+            "node": "04 · Autentificeret claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 · Autentificeret claim": {
+      "main": [
+        [
+          {
+            "node": "04 · Reservation modtaget?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 · Reservation modtaget?": {
+      "main": [
+        [
+          {
+            "node": "05 · Isoleret Git-worktree",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "04 · Vent på ledig runner",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "04 · Afvis claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 · Basic A · Manuel implementering": {
+      "main": [
+        [
+          {
+            "node": "A · Menneskelig implementering",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stuck · Execution ikke tilladt": {
+      "main": [
+        [
+          {
+            "node": "08 · Saml sikker fejldiagnose",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stuck · Preflight-fejl": {
+      "main": [
+        [
+          {
+            "node": "08 · Saml sikker fejldiagnose",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stuck · Forsøgsgrænse nået": {
+      "main": [
+        [
+          {
+            "node": "08 · Saml sikker fejldiagnose",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 · Vent på ledig runner": {
+      "main": [
+        [
+          {
+            "node": "04 · Runner poller Core",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Isoleret Git-worktree": {
+      "main": [
+        [
+          {
+            "node": "05 · Klargør dependencies og cache",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Klargør dependencies og cache": {
+      "main": [
+        [
+          {
+            "node": "05 · Runner klar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Runner klar?": {
+      "main": [
+        [
+          {
+            "node": "05 · Byg coding-instruktion",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "05 · Runtime preflight-fejl",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Byg coding-instruktion": {
+      "main": [
+        [
+          {
+            "node": "05 · Vælg simuleret kodeforslag",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Vælg simuleret kodeforslag": {
+      "main": [
+        [
+          {
+            "node": "05 · Heartbeat + budgetmåling",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Heartbeat + budgetmåling": {
+      "main": [
+        [
+          {
+            "node": "05 · Turn-resultat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Turn-resultat": {
+      "main": [
+        [
+          {
+            "node": "05 · Kontrollér diff og scope",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "05 · Agent afventer afklaring",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "05 · Stop turn og ryd lease",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Kontrollér diff og scope": {
+      "main": [
+        [
+          {
+            "node": "05 · Diff tilladt?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Diff tilladt?": {
+      "main": [
+        [
+          {
+            "node": "05 · Deterministiske slutchecks",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "05 · Afvis diff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Deterministiske slutchecks": {
+      "main": [
+        [
+          {
+            "node": "06 · Lokale checks bestået?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Runtime preflight-fejl": {
+      "main": [
+        [
+          {
+            "node": "05 · Gem afbrudt/fejlet run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Agent afventer afklaring": {
+      "main": [
+        [
+          {
+            "node": "05 · Simulér ejersvar og ny godkendelse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Stop turn og ryd lease": {
+      "main": [
+        [
+          {
+            "node": "05 · Gem afbrudt/fejlet run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Afvis diff": {
+      "main": [
+        [
+          {
+            "node": "05 · Gem afbrudt/fejlet run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Gem afbrudt/fejlet run": {
+      "main": [
+        [
+          {
+            "node": "08 · Saml sikker fejldiagnose",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 · Simulér ejersvar og ny godkendelse": {
+      "main": [
+        [
+          {
+            "node": "03 · Afvent ejerreview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 · Lokale checks bestået?": {
+      "main": [
+        [
+          {
+            "node": "06 · Pak diff, målinger og checks",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "06 · Lokal testfejl",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 · Pak diff, målinger og checks": {
+      "main": [
+        [
+          {
+            "node": "06 · Aflever resultat til Core",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 · Aflever resultat til Core": {
+      "main": [
+        [
+          {
+            "node": "06 · Resultat accepteret?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 · Resultat accepteret?": {
+      "main": [
+        [
+          {
+            "node": "06 · Core genskaber Git-commit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "06 · Begrænset transportretry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "06 · Resultat afvist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 · Core genskaber Git-commit": {
+      "main": [
+        [
+          {
+            "node": "06 · Verificér revisionens integritet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 · Verificér revisionens integritet": {
+      "main": [
+        [
+          {
+            "node": "06 · Kandidat valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 · Kandidat valid?": {
+      "main": [
+        [
+          {
+            "node": "06 · Gem immutable kandidat",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "06 · Integritetsfejl",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 · Gem immutable kandidat": {
+      "main": [
+        [
+          {
+            "node": "07 · Anmod Oracle-verifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 · Lokal testfejl": {
+      "main": [
+        [
+          {
+            "node": "08 · Saml sikker fejldiagnose",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 · Begrænset transportretry": {
+      "main": [
+        [
+          {
+            "node": "06 · Aflever resultat til Core",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 · Resultat afvist": {
+      "main": [
+        [
+          {
+            "node": "08 · Saml sikker fejldiagnose",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "06 · Integritetsfejl": {
+      "main": [
+        [
+          {
+            "node": "08 · Saml sikker fejldiagnose",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Anmod Oracle-verifier": {
+      "main": [
+        [
+          {
+            "node": "07 · Verifier kontrollér binding og image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Verifier kontrollér binding og image": {
+      "main": [
+        [
+          {
+            "node": "07 · Gruppér kodeeksempler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Gruppér kodeeksempler": {
+      "main": [
+        [
+          {
+            "node": "07 · Qwen review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Qwen review": {
+      "main": [
+        [
+          {
+            "node": "07 · Test tre titler og sammenlign",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Test tre titler og sammenlign": {
+      "main": [
+        [
+          {
+            "node": "07 · Vitest / regression",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Vitest / regression": {
+      "main": [
+        [
+          {
+            "node": "07 · Build",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Build": {
+      "main": [
+        [
+          {
+            "node": "07 · Playwright E2E",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Playwright E2E": {
+      "main": [
+        [
+          {
+            "node": "07 · Kontrollér testresultat og SHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Kontrollér testresultat og SHA": {
+      "main": [
+        [
+          {
+            "node": "07 · Alt bestået?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Alt bestået?": {
+      "main": [
+        [
+          {
+            "node": "08 · Gem uafhængig kvittering",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "07 · Opsaml konkret testfejl",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "07 · Klassificér infrastrukturfejl",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Opsaml konkret testfejl": {
+      "main": [
+        [
+          {
+            "node": "08 · Saml sikker fejldiagnose",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Klassificér infrastrukturfejl": {
+      "main": [
+        [
+          {
+            "node": "07 · Kan samme SHA verificeres igen?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Kan samme SHA verificeres igen?": {
+      "main": [
+        [
+          {
+            "node": "07 · Verifier retry · samme SHA",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "07 · Stop verification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Verifier retry · samme SHA": {
+      "main": [
+        [
+          {
+            "node": "07 · Anmod Oracle-verifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "07 · Stop verification": {
+      "main": [
+        [
+          {
+            "node": "08 · Saml sikker fejldiagnose",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 · Gem uafhængig kvittering": {
+      "main": [
+        [
+          {
+            "node": "08 · Core registrér verified revision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 · Core registrér verified revision": {
+      "main": [
+        [
+          {
+            "node": "08 · LF-03 poll resultater",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 · LF-03 poll resultater": {
+      "main": [
+        [
+          {
+            "node": "08 · Publicér succesresultat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 · Publicér succesresultat": {
+      "main": [
+        [
+          {
+            "node": "08 · Kandidat klar til PR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 · Kandidat klar til PR": {
+      "main": [
+        [
+          {
+            "node": "09 · LF-04 poll verificerede revisioner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 · Saml sikker fejldiagnose": {
+      "main": [
+        [
+          {
+            "node": "08 · Bevar ledger og artefakter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 · Bevar ledger og artefakter": {
+      "main": [
+        [
+          {
+            "node": "08 · LF-03 publicér fejl",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 · LF-03 publicér fejl": {
+      "main": [
+        [
+          {
+            "node": "08 · Stuck",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 · Stuck": {
+      "main": [
+        [
+          {
+            "node": "08 · Ejer vælger recovery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 · Ejer vælger recovery": {
+      "main": [
+        [
+          {
+            "node": "03 · Ny spec-revision",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "08 · Forbered afgrænset fejlfeedback",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "08 · Stop ved Stuck",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "08 · Forbered afgrænset fejlfeedback": {
+      "main": [
+        [
+          {
+            "node": "03 · Afvent ejerreview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · LF-04 poll verificerede revisioner": {
+      "main": [
+        [
+          {
+            "node": "09 · Kontrollér base, approval og SHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · Kontrollér base, approval og SHA": {
+      "main": [
+        [
+          {
+            "node": "09 · Publicering tilladt?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · Publicering tilladt?": {
+      "main": [
+        [
+          {
+            "node": "09 · Opret Git branch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "09 · Base/godkendelse ændret",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · Opret Git branch": {
+      "main": [
+        [
+          {
+            "node": "09 · Push verificeret revision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · Push verificeret revision": {
+      "main": [
+        [
+          {
+            "node": "09 · Opret eller opdatér PR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · Opret eller opdatér PR": {
+      "main": [
+        [
+          {
+            "node": "09 · PR publiceret korrekt?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · PR publiceret korrekt?": {
+      "main": [
+        [
+          {
+            "node": "09 · Afvent GitHub Quality CI",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "09 · Push/PR fejlede",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · Afvent GitHub Quality CI": {
+      "main": [
+        [
+          {
+            "node": "09 · Quality CI outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · Quality CI outcome": {
+      "main": [
+        [
+          {
+            "node": "09 · Status Your QA",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "09 · CI stadig i gang",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "09 · CI fejlede",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · Status Your QA": {
+      "main": [
+        [
+          {
+            "node": "10 · Ejer åbner leverancen og tester",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · Base/godkendelse ændret": {
+      "main": [
+        [
+          {
+            "node": "08 · Saml sikker fejldiagnose",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · Push/PR fejlede": {
+      "main": [
+        [
+          {
+            "node": "09 · Reconcile publicering",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · Reconcile publicering": {
+      "main": [
+        [
+          {
+            "node": "09 · LF-04 poll verificerede revisioner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · CI stadig i gang": {
+      "main": [
+        [
+          {
+            "node": "09 · Afvent GitHub Quality CI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "09 · CI fejlede": {
+      "main": [
+        [
+          {
+            "node": "08 · Saml sikker fejldiagnose",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 · Ejer åbner leverancen og tester": {
+      "main": [
+        [
+          {
+            "node": "10 · QA beslutning",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 · QA beslutning": {
+      "main": [
+        [
+          {
+            "node": "10 · Registrér QA på eksakt HEAD",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "10 · Registrér QA-feedback",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "10 · QA afvist / annulleret",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 · Registrér QA på eksakt HEAD": {
+      "main": [
+        [
+          {
+            "node": "10 · Kontrollér merge readiness",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 · Kontrollér merge readiness": {
+      "main": [
+        [
+          {
+            "node": "10 · Merge tilladt?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 · Merge tilladt?": {
+      "main": [
+        [
+          {
+            "node": "10 · Ejer merger Pull Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "10 · Merge blokeret",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 · Ejer merger Pull Request": {
+      "main": [
+        [
+          {
+            "node": "10 · Observer merge-event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 · Observer merge-event": {
+      "main": [
+        [
+          {
+            "node": "10 · Merge verificeret?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 · Merge verificeret?": {
+      "main": [
+        [
+          {
+            "node": "11 · LF-04 afstem merge og Issue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "10 · Afvent/reconcile merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 · Registrér QA-feedback": {
+      "main": [
+        [
+          {
+            "node": "10 · Ny revision og ny approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 · Ny revision og ny approval": {
+      "main": [
+        [
+          {
+            "node": "02 · Fælles opgave",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 · Merge blokeret": {
+      "main": [
+        [
+          {
+            "node": "10 · Ejer åbner leverancen og tester",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10 · Afvent/reconcile merge": {
+      "main": [
+        [
+          {
+            "node": "10 · Observer merge-event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 · LF-04 afstem merge og Issue": {
+      "main": [
+        [
+          {
+            "node": "11 · Afstemning korrekt?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 · Afstemning korrekt?": {
+      "main": [
+        [
+          {
+            "node": "11 · Registrér Done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "11 · Afstemningsfejl",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 · Registrér Done": {
+      "main": [
+        [
+          {
+            "node": "11 · Deployment en del af scope?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 · Deployment en del af scope?": {
+      "main": [
+        [
+          {
+            "node": "11 · Godkend deployment og target",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "11 · Lever link og evidens",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 · Godkend deployment og target": {
+      "main": [
+        [
+          {
+            "node": "11 · Publicér leverance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 · Publicér leverance": {
+      "main": [
+        [
+          {
+            "node": "11 · Smoke check + health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 · Smoke check + health": {
+      "main": [
+        [
+          {
+            "node": "11 · Deployment bestået?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 · Deployment bestået?": {
+      "main": [
+        [
+          {
+            "node": "11 · Lever link og evidens",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "11 · Deployment fejl",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 · Lever link og evidens": {
+      "main": [
+        [
+          {
+            "node": "SLUT · Leveret",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 · Afstemningsfejl": {
+      "main": [
+        [
+          {
+            "node": "11 · LF-04 afstem merge og Issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11 · Deployment fejl": {
+      "main": [
+        [
+          {
+            "node": "11 · Rollback / kræv ny autorisation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A · Menneskelig implementering": {
+      "main": [
+        [
+          {
+            "node": "A · Manuel PR og CI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A · Manuel PR og CI": {
+      "main": [
+        [
+          {
+            "node": "A · Your QA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A · Your QA": {
+      "main": [
+        [
+          {
+            "node": "10 · Ejer åbner leverancen og tester",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

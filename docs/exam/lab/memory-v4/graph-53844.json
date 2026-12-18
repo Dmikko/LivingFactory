@@ -1,0 +1,65 @@
+[
+  {
+    "q": "What happens when the queue reaches its maximum capacity and I try to add a sixth task?",
+    "issue": 11,
+    "pr": 12,
+    "files": [
+      "examples/queue-board/queue.mjs",
+      "tests/e2e/queue-board.spec.ts",
+      "examples/queue-board/index.html",
+      "examples/queue-board/queue-fifo.test.mjs"
+    ],
+    "score": 0.8256721496582031,
+    "hit": true,
+    "ranking": [
+      11,
+      7,
+      5
+    ],
+    "prompt": "{\"request\":\"What happens when the queue reaches its maximum capacity and I try to add a sixth task?\",\"reference\":{\"issue\":11,\"description\":\"Implement a fixed queue capacity of five tasks in the queue-board FIFO logic, enforcing it in code without altering existing task behaviors or UI status text.\",\"acceptance\":\"Queue accepts at most five tasks; add(title) rejects a sixth without altering queue state, order, titles, positions, statuses, or wait estimates.\"}}",
+    "answer": "Testable Criterion #11: When the queue reaches a maximum capacity of five tasks, attempting to add a sixth task must result in a rejection without altering the existing state of the queue, including task titles, order, positions, statuses, or wait estimates. This is verified by calling the add(title) method with a sixth task when the queue already contains five tasks; if the method returns false or throws an error, and no changes occur in the queue's internal state or UI status text, the criterion is satisfied. Previous failure: none.",
+    "cited": true
+  },
+  {
+    "q": "How do we calculate estimated waiting time from the position in line?",
+    "issue": 9,
+    "pr": 10,
+    "files": [
+      "examples/queue-board/queue-fifo.test.mjs",
+      "examples/queue-board/index.html",
+      "tests/e2e/queue-board.spec.ts",
+      "examples/queue-board/queue.mjs"
+    ],
+    "score": 0.8448891639709473,
+    "hit": true,
+    "ranking": [
+      9,
+      7,
+      11
+    ],
+    "prompt": "{\"request\":\"How do we calculate estimated waiting time from the position in line?\",\"reference\":{\"issue\":9,\"description\":\"Add an estimated wait time display to each FIFO queue task line on the queue-board UI, calculated as (position - 1) * 5 minutes, with a clear note that this is a fixed assumption, not a measured duration. Update estimates immediately upon task addition or finishing the next task, showing 'Est. wait: X min' next to each task's name, position, and status. Preserve all existing queue behaviors and text formatting.\",\"acceptance\":\"Each task line shows 'Est. wait: X min' with X = (position - 1)*5, readable and adjacent to existing info.\"}}",
+    "answer": "Testable Criterion: When a task is added to a FIFO queue, the estimated wait time displayed next to the task name must be calculated as (position - 1) * 5 minutes, and this value must be updated immediately upon task addition or when the next task finishes.  \n\nCitation: #9  \n\nReference Data: Est. wait = (position - 1) × 5 minutes  \n\nExample: For a task in position 3, the estimated wait time is (3 - 1) × 5 = 10 minutes.  \n\nPrevious failure: Not applicable.",
+    "cited": true
+  },
+  {
+    "q": "Remove one waiting task and keep the next task. Which regression previously failed?",
+    "issue": 21,
+    "pr": 22,
+    "files": [
+      "examples/queue-board/queue-fifo.test.mjs",
+      "examples/queue-board/index.html",
+      "tests/e2e/queue-board.spec.ts",
+      "examples/queue-board/queue.mjs"
+    ],
+    "score": 0.7550106048583984,
+    "hit": true,
+    "ranking": [
+      21,
+      7,
+      9
+    ],
+    "prompt": "{\"request\":\"Remove one waiting task and keep the next task. Which regression previously failed?\",\"reference\":{\"issue\":21,\"description\":\"Add a Remove button to each waiting task in the queue-board to allow users to delete specific waiting tasks while preserving the next task and FIFO order.\",\"acceptance\":\"Remove button appears only on waiting tasks, not on next tasks.\",\"previousFailure\":\"First attempt failed two Playwright checks. Expected queue snapshots included Remove button text, but assertions read only the detail span.\"}}",
+    "answer": "Testable criterion: The queue snapshot after removing a waiting task must include the \"Remove\" button text within the detail span of the waiting task, and no \"Remove\" button should appear in the detail span of the next task.  \nCite the issue as #21.  \nReference data: The previous failure occurred when the first attempt failed two Playwright checks because the assertions only read the detail span, which did not include the \"Remove\" button text, despite the expected snapshot showing it.",
+    "cited": true
+  }
+]

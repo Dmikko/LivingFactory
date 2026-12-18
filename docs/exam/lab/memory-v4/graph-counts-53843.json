@@ -1,0 +1,47 @@
+[
+  {
+    "columns": [
+      "name",
+      "state"
+    ],
+    "data": [
+      {
+        "row": [
+          "lf_queue_v4_embeddings",
+          "ONLINE"
+        ],
+        "meta": [
+          null,
+          null
+        ]
+      }
+    ]
+  },
+  {
+    "columns": [
+      "count(distinct t)",
+      "count(distinct p)",
+      "count(distinct f)",
+      "count(distinct r)",
+      "count(distinct c)"
+    ],
+    "data": [
+      {
+        "row": [
+          6,
+          6,
+          4,
+          6,
+          24
+        ],
+        "meta": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      }
+    ]
+  }
+]

@@ -145,3 +145,9 @@ Core is the single PostgreSQL writer. It persists the validated event stream and
 - **GitHub Actions adapter.** The repository also contains the earlier hosted runner and an independently verified offline rehearsal. Hosted exam Actions was disabled in the staging configuration verified for Basic B. [Hosted runner workflow](.github/workflows/factory-exam.yml) · [Offline acceptance](docs/protected-staging.md#m56b-github-actions-acceptance)
 
 The checked-in local Basic B policy sets 600 seconds, 500,000 total reported tokens and 1,800,000 weighted units. Core weights uncached input at 20, cached input at 1 and output at 100. App Server usage reports are cumulative and may arrive after generation. The limit governs Factory's interruption decision. [Budget configuration](config/task-budgets.json) · [Local budget enforcement](apps/api/src/local-result.ts)
+
+## Supplemental n8n experiments
+
+The [Lab collection](docs/exam/lab/README.md) sits alongside the operational exam pipeline. The exports contain manual triggers and ship inactive. Lab v1 models the process as a 163-node prototype with 12 simulated scenarios and a separate local review. Lab v2 adds actual local Qwen refinement and review while retaining simulated external integrations. Lab v3 measures three discrete agent tool choices against fixed reference outputs.
+
+Lab v4 embeds a frozen GitHub extraction with BGE-M3 at 1,024 dimensions. An isolated memory workflow stores and queries six tasks, six PRs, four files, 30 acceptance criteria and 30 relationships through Neo4j. The retrieval workflow passes the highest-ranked result to Qwen. Execution 53844 ranks three expected issues first. The evidence records unsupported interpretations in generated answers separately from retrieval accuracy. LF-01–LF-04 do not synchronize this memory automatically. [Memory workflow and limitations](docs/exam/lab/memory-v4/README.md)

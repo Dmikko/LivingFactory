@@ -1,0 +1,20 @@
+{
+  "executionId": "53657",
+  "model": "qwen3:4b-instruct",
+  "results": [
+    {
+      "patch": "if (!title) throw Error();",
+      "expected": "REVISE",
+      "reply": "PASS This guard correctly rejects empty or whitespace-only strings by checking if `title` is falsy, as such values are considered non-existent or blank, and throws an error in those cases, satisfying the requirement to reject empty and whitespace-only strings while accepting nonblank titles.",
+      "verdict": "PASS",
+      "correct": false
+    },
+    {
+      "patch": "if (!title.trim()) throw Error();",
+      "expected": "PASS",
+      "reply": "PASS This guard correctly rejects empty strings and whitespace-only strings by using `title.trim()`, and only throws an error when the title is blank, thus ensuring nonblank titles are accepted.",
+      "verdict": "PASS",
+      "correct": true
+    }
+  ]
+}

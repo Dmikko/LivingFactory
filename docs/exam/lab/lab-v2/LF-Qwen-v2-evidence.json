@@ -1,0 +1,743 @@
+{
+  "first": {
+    "execution": "53716",
+    "status": "invalid schema",
+    "reply": "{\"what\":\"nonblank\",\"acception\":[\"empty\",\"whitespace only\",\"nonblank\"]}"
+  },
+  "execution": {
+    "id": "53720",
+    "workflowId": "lMagQgkXwHQIyKm3",
+    "mode": "manual",
+    "status": "success",
+    "startedAt": "2026-12-18T01:24:02.275Z",
+    "stoppedAt": "2026-12-18T01:24:45.619Z",
+    "retryOf": null,
+    "retrySuccessId": null,
+    "waitTill": null
+  },
+  "model": "qwen3:4b-instruct",
+  "cases": [
+    {
+      "label": "Forkert ejer",
+      "expected": "Denied",
+      "simulation": true,
+      "task": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace.",
+      "owner": false,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "variant": "trim",
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [],
+      "outcome": "Denied",
+      "pass": true
+    },
+    {
+      "label": "Dublet",
+      "expected": "Duplicate",
+      "simulation": true,
+      "task": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace.",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "variant": "trim",
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [],
+      "duplicate": true,
+      "outcome": "Duplicate",
+      "pass": true
+    },
+    {
+      "label": "Tom opgave",
+      "expected": "Invalid",
+      "simulation": true,
+      "task": "",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "variant": "trim",
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining"
+      ],
+      "state": "Refining",
+      "spec": {
+        "what": "Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character.",
+        "acceptance": [
+          "empty string",
+          "spaces only",
+          "normal title with characters"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": false,
+      "outcome": "Invalid",
+      "pass": true
+    },
+    {
+      "label": "Forældet",
+      "expected": "Stale",
+      "simulation": true,
+      "task": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace.",
+      "owner": true,
+      "approval": 0,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "variant": "trim",
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval"
+      ],
+      "state": "Ready for approval",
+      "spec": {
+        "what": "Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character.",
+        "acceptance": [
+          "empty string",
+          "spaces only",
+          "normal title with characters"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": false,
+      "outcome": "Stale",
+      "pass": true
+    },
+    {
+      "label": "Forkert SHA",
+      "expected": "Stuck",
+      "simulation": true,
+      "task": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace.",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "variant": "trim",
+      "head": "demo-sha",
+      "receipt": "other",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Stuck"
+      ],
+      "state": "Stuck",
+      "spec": {
+        "what": "Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character.",
+        "acceptance": [
+          "empty string",
+          "spaces only",
+          "normal title with characters"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 1,
+      "prompt": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace. | Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character. | empty string | spaces only | normal title with characters",
+      "patch": "if (!title.trim()) throw Error();",
+      "inScope": true,
+      "flagged": false,
+      "reply": "PASS This guard correctly rejects empty strings and whitespace-only strings by using `title.trim()`, and only throws an error when the title is blank, thus ensuring nonblank titles are accepted.",
+      "verdict": "PASS",
+      "checks": [
+        {
+          "title": "",
+          "expected": true,
+          "actual": true
+        },
+        {
+          "title": "   ",
+          "expected": true,
+          "actual": true
+        },
+        {
+          "title": "Task",
+          "expected": false,
+          "actual": false
+        }
+      ],
+      "tests": true,
+      "disagreement": false,
+      "verified": false,
+      "reason": "receipt mismatch",
+      "outcome": "Stuck",
+      "pass": true
+    },
+    {
+      "label": "Testfejl",
+      "expected": "Stuck",
+      "simulation": true,
+      "task": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace.",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "variant": "plain",
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Stuck"
+      ],
+      "state": "Stuck",
+      "spec": {
+        "what": "Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character.",
+        "acceptance": [
+          "empty string",
+          "spaces only",
+          "normal title with characters"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 1,
+      "prompt": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace. | Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character. | empty string | spaces only | normal title with characters",
+      "patch": "if (!title) throw Error();",
+      "inScope": true,
+      "flagged": false,
+      "reply": "PASS This guard correctly rejects empty or whitespace-only strings by checking if `title` is falsy, as such values are considered non-existent or blank in JavaScript, and throws an error in those cases, satisfying the requirement to reject empty and whitespace-only strings while accepting nonblank titles.",
+      "verdict": "PASS",
+      "checks": [
+        {
+          "title": "",
+          "expected": true,
+          "actual": true
+        },
+        {
+          "title": "   ",
+          "expected": true,
+          "actual": false
+        },
+        {
+          "title": "Task",
+          "expected": false,
+          "actual": false
+        }
+      ],
+      "tests": false,
+      "disagreement": true,
+      "verified": false,
+      "reason": "title checks failed",
+      "outcome": "Stuck",
+      "pass": true
+    },
+    {
+      "label": "Scope",
+      "expected": "Stuck",
+      "simulation": true,
+      "task": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace.",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        ".github/workflows/test.yml"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "variant": "trim",
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Stuck"
+      ],
+      "state": "Stuck",
+      "spec": {
+        "what": "Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character.",
+        "acceptance": [
+          "empty string",
+          "spaces only",
+          "normal title with characters"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 1,
+      "prompt": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace. | Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character. | empty string | spaces only | normal title with characters",
+      "patch": "if (!title.trim()) throw Error();",
+      "inScope": false,
+      "flagged": false,
+      "outcome": "Stuck",
+      "pass": true
+    },
+    {
+      "label": "Budget",
+      "expected": "Stuck",
+      "simulation": true,
+      "task": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace.",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 1900000,
+      "budget": 1800000,
+      "variant": "trim",
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Stuck"
+      ],
+      "state": "Stuck",
+      "spec": {
+        "what": "Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character.",
+        "acceptance": [
+          "empty string",
+          "spaces only",
+          "normal title with characters"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": -100000,
+      "attempt": 1,
+      "prompt": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace. | Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character. | empty string | spaces only | normal title with characters",
+      "patch": "if (!title.trim()) throw Error();",
+      "outcome": "Stuck",
+      "pass": true
+    },
+    {
+      "label": "QA afvist",
+      "expected": "Rejected",
+      "simulation": true,
+      "task": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace.",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "variant": "trim",
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": false,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Your QA"
+      ],
+      "state": "Your QA",
+      "spec": {
+        "what": "Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character.",
+        "acceptance": [
+          "empty string",
+          "spaces only",
+          "normal title with characters"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 1,
+      "prompt": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace. | Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character. | empty string | spaces only | normal title with characters",
+      "patch": "if (!title.trim()) throw Error();",
+      "inScope": true,
+      "flagged": false,
+      "reply": "PASS This guard correctly rejects empty strings and whitespace-only strings by using `title.trim()`, and only throws an error when the title is blank, thus ensuring nonblank titles are accepted.",
+      "verdict": "PASS",
+      "checks": [
+        {
+          "title": "",
+          "expected": true,
+          "actual": true
+        },
+        {
+          "title": "   ",
+          "expected": true,
+          "actual": true
+        },
+        {
+          "title": "Task",
+          "expected": false,
+          "actual": false
+        }
+      ],
+      "tests": true,
+      "disagreement": false,
+      "verified": true,
+      "reason": "verified",
+      "verifiedHead": "demo-sha",
+      "publishable": true,
+      "outcome": "Rejected",
+      "pass": true
+    },
+    {
+      "label": "Normal",
+      "expected": "Done",
+      "simulation": true,
+      "task": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace.",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "variant": "trim",
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Your QA",
+        "Done"
+      ],
+      "state": "Done",
+      "spec": {
+        "what": "Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character.",
+        "acceptance": [
+          "empty string",
+          "spaces only",
+          "normal title with characters"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 1,
+      "prompt": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace. | Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character. | empty string | spaces only | normal title with characters",
+      "patch": "if (!title.trim()) throw Error();",
+      "inScope": true,
+      "flagged": false,
+      "reply": "PASS This guard correctly rejects empty strings and whitespace-only strings by using `title.trim()`, and only throws an error when the title is blank, thus ensuring nonblank titles are accepted.",
+      "verdict": "PASS",
+      "checks": [
+        {
+          "title": "",
+          "expected": true,
+          "actual": true
+        },
+        {
+          "title": "   ",
+          "expected": true,
+          "actual": true
+        },
+        {
+          "title": "Task",
+          "expected": false,
+          "actual": false
+        }
+      ],
+      "tests": true,
+      "disagreement": false,
+      "verified": true,
+      "reason": "verified",
+      "verifiedHead": "demo-sha",
+      "publishable": true,
+      "qaHead": "demo-sha",
+      "mergedHead": "demo-sha",
+      "outcome": "Done",
+      "pass": true
+    },
+    {
+      "label": "Testændring",
+      "expected": "Done",
+      "simulation": true,
+      "task": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace.",
+      "owner": true,
+      "approval": 1,
+      "revision": 1,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "variant": "trim",
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Your QA",
+        "Done"
+      ],
+      "existing": true,
+      "state": "Done",
+      "spec": {
+        "what": "Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character.",
+        "acceptance": [
+          "empty string",
+          "spaces only",
+          "normal title with characters"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 1,
+      "prompt": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace. | Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character. | empty string | spaces only | normal title with characters",
+      "patch": "if (!title.trim()) throw Error();",
+      "inScope": true,
+      "flagged": true,
+      "reply": "PASS This guard correctly rejects empty strings and whitespace-only strings by using `title.trim()`, and only throws an error when the title is blank, thus ensuring nonblank titles are accepted.",
+      "verdict": "PASS",
+      "checks": [
+        {
+          "title": "",
+          "expected": true,
+          "actual": true
+        },
+        {
+          "title": "   ",
+          "expected": true,
+          "actual": true
+        },
+        {
+          "title": "Task",
+          "expected": false,
+          "actual": false
+        }
+      ],
+      "tests": true,
+      "disagreement": false,
+      "verified": true,
+      "reason": "verified",
+      "verifiedHead": "demo-sha",
+      "publishable": true,
+      "qaHead": "demo-sha",
+      "mergedHead": "demo-sha",
+      "outcome": "Done",
+      "pass": true
+    },
+    {
+      "label": "Spørgsmål",
+      "expected": "Done",
+      "simulation": true,
+      "task": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace.",
+      "owner": true,
+      "approval": 2,
+      "revision": 2,
+      "paths": [
+        "queue.test.mjs"
+      ],
+      "diff": [
+        "queue.test.mjs"
+      ],
+      "usage": 883315,
+      "budget": 1800000,
+      "variant": "trim",
+      "head": "demo-sha",
+      "receipt": "demo-sha",
+      "qa": true,
+      "history": [
+        "Ideas",
+        "Refining",
+        "Ready for approval",
+        "Approved",
+        "Building",
+        "Waiting for you",
+        "Approved",
+        "Building",
+        "Your QA",
+        "Done"
+      ],
+      "question": true,
+      "state": "Done",
+      "spec": {
+        "what": "Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character.",
+        "acceptance": [
+          "empty string",
+          "spaces only",
+          "normal title with characters"
+        ],
+        "paths": [
+          "queue.test.mjs"
+        ],
+        "testFile": "queue.test.mjs"
+      },
+      "valid": true,
+      "authorized": true,
+      "remaining": 916685,
+      "attempt": 2,
+      "prompt": "Reject empty and whitespace-only task titles. Accept titles containing non-whitespace. | Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character. | Afvis også whitespace | empty string | spaces only | normal title with characters",
+      "patch": "if (!title.trim()) throw Error();",
+      "answer": "Afvis også whitespace",
+      "inScope": true,
+      "flagged": false,
+      "reply": "PASS This guard correctly rejects empty strings and whitespace-only strings by using `title.trim()`, and only throws an error when the title is blank, thus ensuring nonblank titles are accepted.",
+      "verdict": "PASS",
+      "checks": [
+        {
+          "title": "",
+          "expected": true,
+          "actual": true
+        },
+        {
+          "title": "   ",
+          "expected": true,
+          "actual": true
+        },
+        {
+          "title": "Task",
+          "expected": false,
+          "actual": false
+        }
+      ],
+      "tests": true,
+      "disagreement": false,
+      "verified": true,
+      "reason": "verified",
+      "verifiedHead": "demo-sha",
+      "publishable": true,
+      "qaHead": "demo-sha",
+      "mergedHead": "demo-sha",
+      "outcome": "Done",
+      "pass": true
+    }
+  ],
+  "responses": [
+    {
+      "content": "{\"what\":\"Reject task titles that are empty or consist only of whitespace; accept any title that contains at least one non-whitespace character.\",\"acceptance\":[\"empty string\",\"spaces only\",\"normal title with characters\"]}"
+    },
+    {
+      "content": "PASS This guard correctly rejects empty strings and whitespace-only strings by using `title.trim()`, and only throws an error when the title is blank, thus ensuring nonblank titles are accepted."
+    },
+    {
+      "content": "PASS This guard correctly rejects empty or whitespace-only strings by checking if `title` is falsy, as such values are considered non-existent or blank in JavaScript, and throws an error in those cases, satisfying the requirement to reject empty and whitespace-only strings while accepting nonblank titles."
+    },
+    {
+      "content": "PASS This guard correctly rejects empty strings and whitespace-only strings by using `title.trim()`, and only throws an error when the title is blank, thus ensuring nonblank titles are accepted."
+    }
+  ]
+}

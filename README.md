@@ -87,10 +87,10 @@ The academic handoff uses the original [LivingFactory repository](https://github
 | [Architecture](ARCHITECTURE.md#protected-staging) and [Queue Board example](examples/queue-board) | Implemented system boundaries, human approvals and the example project used in the exam. Run the example using [the commands below](#run-the-queue-board-example). |
 | [LF-01–LF-04 exports](workflows/exam) and [workflow responsibilities](ARCHITECTURE.md#workflow-responsibilities) | n8n intake, dispatch, results and PR/QA reconciliation. |
 | [Exam evidence matrix](docs/cloud-exam.md#evidence-matrix) and [verifier runbook](docs/protected-staging.md#local-basic-b-verifier-on-oracle) | Basic A issue/PR pairs, Basic B verification and schedule-triggered intake. |
-| [Lab workflows and evidence](docs/exam/lab/README.md) | The import guide and index for the separately supplied Lab files. |
+| [Lab workflows and evidence](docs/exam/lab/README.md) | Four supplemental n8n experiments with workflow exports, saved observations and offline verification. |
 | [Publication audit](docs/exam/publiceringsaudit.md) | Owner decisions and the checks for changing repository visibility. |
 
-[Issue #24](https://github.com/Dmikko/LivingFactory/issues/24) ends at `Ready for approval` and is intake evidence. [Issue #21](https://github.com/Dmikko/LivingFactory/issues/21) and [PR #22](https://github.com/Dmikko/LivingFactory/pull/22) record Basic B through independent verification, owner merge and `Done`. Protected staging and n8n runtime links require their corresponding access. Report version 4 is the current exam report. Its submission copy is supplied separately.
+[Issue #24](https://github.com/Dmikko/LivingFactory/issues/24) ends at `Ready for approval` and is intake evidence. [Issue #21](https://github.com/Dmikko/LivingFactory/issues/21) and [PR #22](https://github.com/Dmikko/LivingFactory/pull/22) record Basic B through independent verification, owner merge and `Done`. Protected staging and n8n runtime links require their corresponding access. Report v5 is the final submission. When available, place it at `docs/exam/rapport.pdf`.
 
 ### Run the Queue Board example
 
