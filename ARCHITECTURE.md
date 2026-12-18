@@ -135,7 +135,7 @@ Core is the single PostgreSQL writer. It persists the validated event stream and
 | [LF-01](workflows/exam/LF-01.json) | Poll for eligible Issues, acquire a Core claim, refine with the configured model, validate the schema and submit the result. Core publishes the specification and advances the label to `Ready for approval`. | Timer-triggered execution `53120` delivered one specification. The workflow was deactivated after the one-shot test. |
 | [LF-02](workflows/exam/LF-02.json) | Poll dispatch candidates. Core validates the owner's `Approved` event against the current specification, pins the base SHA, changed-file scope, designated test, budget and deadline, then records `Building`. | Active. Basic A records the manual handoff. In local Basic B, Core makes the approved work available for the local runner's outbound lease. |
 | [LF-03](workflows/exam/LF-03.json) | Reconcile execution results and question or failure outcomes. Core retains the result and directs the case to human input or `Stuck` when needed. | Active. A retry requires fresh human approval. |
-| [LF-04](workflows/exam/LF-04.json) | Reconcile the PR and human QA. Core can publish a verified Basic B branch and PR once, flag edits to existing tests, transition to `Your QA` and record `Done` after the owner merges the verified head. | Active. It reconciled bot-created PR #22 through the owner merge and `Done`. |
+| [LF-04](workflows/exam/LF-04.json) | Reconcile the PR and human QA. Core can publish a verified Basic B branch and PR once, flag edits to existing tests, transition to `Your QA` and record `Done` after the owner merges the verified head. | Active. It reconciled bot-created PRs #22 and #27 through owner merge and `Done`. |
 
 ### Human approvals and execution paths
 

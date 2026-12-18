@@ -2,6 +2,22 @@
 
 Forsøgene er manuelle og adskilt fra [LF-01–LF-04](../../../workflows/exam) og de [operationelle Basic A/B-leverancer](../../cloud-exam.md#evidence-matrix). Lab-forsøgene udfører ingen kodegodkendelser, GitHub-PR-publicering eller merges.
 
+## Se forløbene uden at installere n8n
+
+De to oversigter er tegnet ud fra eksporternes noder og forbindelser. De 12 noter vises som afsnitsoverskrifter. Hvert workflow har 151 øvrige noder. Grå No Operation-noder markerer trin i simuleringen. Importér JSON-filerne i et isoleret n8n-miljø for at se de præcise indstillinger og forbindelser.
+
+| Forløb | Oversigt | n8n-eksport |
+| --- | --- | --- |
+| v1 · Manuel simulation | [Zoom ind på v1](pipeline-v1.png) | [JSON](lab/LF-Full-Pipeline-Lab.json) |
+| v2 · Simulation med to Ollama-noder | [Zoom ind på v2](pipeline-v2.png) | [JSON](lab-v2/LF-Full-Pipeline-Lab-v2.json) |
+| Lokalt review | Qwen | [JSON](lab/LF-Qwen-Review.json) |
+| v3 · Værktøjsvalg | Tre værktøjer | [JSON](tool-lab-v3/LF-Tool-Lab-v3.json) |
+| v4 · Hukommelse | Fem separate workflows | [Indeks](memory-v4/pre.json) · [Import](memory-v4/ing.json) · [Benchmark](memory-v4/bench.json) · [RAG](memory-v4/rag.json) · [Graf](memory-v4/graph.json) |
+
+Vælg en JSON-fil på GitHub, hent råfilen med **Download raw file**, og brug **Import from File** i n8n. Du kan inspicere grafen uden at aktivere eller starte den. Se vejledningen herunder før eventuel kørsel.
+
+## Resultater og afgrænsning
+
 | Version og vejledning | Gemt evidens | Afgrænsning |
 | --- | --- | --- |
 | [Lab v1 · Procesprototype og review](lab/README.md) | [53618](lab/LF-Lab-53618.json) dokumenterer 12 simulerede scenarier i en prototype med 163 noder. [53657](lab/LF-Qwen-53657.json) dokumenterer et særskilt lokalt reviewforsøg. | Procesintegrationen og scenarierne er simulerede. Review ser to konstruerede kodeeksempler. Qwen overså fejlen i varianten uden trim. |

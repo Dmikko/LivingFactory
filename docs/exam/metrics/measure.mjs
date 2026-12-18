@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {URL} from 'node:url';
 const repo='Dmikko/LivingFactory',base='https://github.com/'+repo;
 const file=new URL('./snapshot.json',import.meta.url);
 const data=JSON.parse(fs.readFileSync(file,'utf8'));

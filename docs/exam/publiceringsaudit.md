@@ -24,7 +24,7 @@ De trackede M2- og M3-billeder viser lokale arbejdsstier, herunder kontonavn i e
 
 - Standardbranchen har ingen branch protection. Fire tag-rulesets beskytter historiske runner-tags mod ændring og sletning. Der er intet fund af ekstern skriveadgang. Bevar regler for de betroede tags, og overvej en branchregel mod force-push og sletning på den kanoniske branch. Bekræft relevante regler efter et synlighedsskift. GitHub skelner mellem push-, branch- og tag-rulesets. [GitHub om synlighed](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility) · [Rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)
 - Der er ingen registreret open source-licens. Det er en ejerbeslutning om brugsrettigheder og tredjepartsnotices. Det er ingen credential- eller adgangsblokering. Root-lockfilen deklarerer blandt andet OFL-1.1 for skrifter, ISC for Lucide, MIT for Three.js og MPL-2.0 for Lightning CSS. [Licensvejledning](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository) · [Lockfil](../../package-lock.json)
-- Det arkiverede rapportudkast er historisk. Den endelige rapport v5 placeres som `docs/exam/rapport.pdf`, når den foreligger. Der oprettes først et link, når filen er tilgængelig. [Arkiveret udkast](rapportudkast.md)
+- Det arkiverede rapportudkast er historisk. [Eksamensrapporten](rapport.pdf) ligger i samme mappe. [Arkiveret udkast](rapportudkast.md)
 
 ## Kontrolspor
 
@@ -48,9 +48,13 @@ De trackede M2- og M3-billeder viser lokale arbejdsstier, herunder kontonavn i e
 - Begge #26-forsøg kørte via den samme lokale runnerprofil fra ejerens hjemme-PC. Lokale worktrees, Codex-sessionernes arbejdsmappemetadata og Core-kvitteringerne blev sammenholdt. Ingen værtsnavne, kontonavne, maskin-ID’er, sessions-ID’er eller credentialværdier er medtaget som maskinbevis.
 - V2-pakken indeholder fire gennemgåede tekstfiler, som består af scripts, README og GitHub-baseret snapshot. Credential- og persondatamønstre matchede ikke. Tre nye Quality-logarkiver med 45 tekstfiler samt #26- og PR #27-diskussionerne gav heller ingen credentialmatch. De tre CI-artefaktarkiver indeholder 21 browserbilleder. De er inventariseret, mens den tidligere visuelle gennemgang gælder dens oprindelige udsnit. [Quality på den integrerede baseline](https://github.com/Dmikko/LivingFactory/actions/runs/50212809094)
 
+## Kontrol af den endelige rapport og workflowoversigterne
+
+Den godkendte PDF er integreret byte-identisk. Alle fem sider er gennemset. Alle 13 GitHub-henvisninger blev kontrolleret med autoriseret adgang. Efter offentliggørelse skal de genprøves anonymt. Rapporten indeholder den godkendte forfatterbyline og en indlejret Content Credentials-post med dokumentproveniens. De to PNG-oversigter viser Lab v1 og v2 og har ingen tekstmetadata. Der er ikke fundet adgangsoplysninger eller utilsigtede private driftsdata i de tre filer. [Eksamensrapport](rapport.pdf) · [Workflowoversigter og eksporter](lab/README.md#se-forløbene-uden-at-installere-n8n)
+
 ## Minimal plan
 
 1. De to tidligere publiceringsbetingelser er afklaret gennem ejerens accept af de gennemgåede oplysninger og ejerens bekræftelse af deaktiverede Netlify Deploy Previews.
 2. Bevar commits, branches, tags, issues, PR’er, kommentarer, Actions-logs og artefakter. Ingen sletninger eller historikomskrivning er foreslået. Bekræft GitHubs offentlige fork-kørselsregler og de betroede tagbeskyttelser ved synlighedsskiftet.
-3. Ejeren gennemgår PR #25, foretager en eventuel merge og godkender synlighedsskiftet særskilt. Tilføj det kanoniske link, når rapport v5 er tilgængelig. Den supplerende Lab-evidens er gennemgået særskilt.
+3. Ejeren gennemgår PR #25, foretager en eventuel merge og godkender synlighedsskiftet særskilt.
 4. Efter synlighedsskiftet kontrolleres rapport- og GitHub-evidenslinks uden GitHub-login. Staging skal fortsat kræve login, og ingen preview-build må starte fra en ekstern PR. Private n8n-links forbliver proveniens og kan suppleres med gennemgåede uddrag.
